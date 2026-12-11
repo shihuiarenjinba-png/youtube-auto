@@ -33,12 +33,18 @@ jobs:
           sudo apt-get install --yes ffmpeg fonts-noto-cjk
           python -m pip install --upgrade pip
           python -m pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-video.txt
+          python -m unidic download
       - name: Render, subtitle, QR-check, and probe deliverables
+        shell: bash
         env:
           HF_HUB_DISABLE_TELEMETRY: "1"
         run: |
+          set -euo pipefail
           mkdir -p output/survey-campaign
           python scripts/generate_survey_ads.py --out output/survey-campaign 2>&1 | tee output/survey-campaign/build.log
+          for variant in jp-female jp-male en-female en-male; do
+            test -s "output/survey-campaign/${variant}.mp4"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: survey-campaign-video-deliverables
