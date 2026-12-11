@@ -134,7 +134,7 @@ def normalize_voice(samples: np.ndarray) -> tuple[np.ndarray, dict[str, float]]:
     return samples, report
 
 
-def synthesize_lines(pipeline: Any, lines: list[str], voice: str, *, speed: float = 0.94) -> tuple[np.ndarray, list[dict[str, Any]]]:
+def synthesize_lines(pipeline: Any, lines: list[str], voice: str, *, speed: float = 1.05) -> tuple[np.ndarray, list[dict[str, Any]]]:
     all_audio: list[np.ndarray] = []
     cues: list[dict[str, Any]] = []
     cursor = 0.25
@@ -180,7 +180,7 @@ def voice_auditions(out_dir: Path, pipelines: dict[str, Any]) -> dict[str, Any]:
         "samples": [],
     }
     for language, voice, text in tests:
-        audio, _ = synthesize_lines(pipelines[language], [text], voice, speed=0.94)
+        audio, _ = synthesize_lines(pipelines[language], [text], voice, speed=1.05)
         audio, metrics = normalize_voice(audio)
         path = out_dir / "voice-auditions" / f"{language}-{voice}.wav"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -190,7 +190,7 @@ def voice_auditions(out_dir: Path, pipelines: dict[str, Any]) -> dict[str, Any]:
     return report
 
 
-def render_video(out_dir: Path, item: dict[str, Any], audio_path: Path, srt_path: Path, overlays: tuple[Path, Path, Path], qr_start: float) -> Path:
+def render_video(out_dir: Path, item: dict[str, Any], audio_path: Path, srt_path: Path, overlays: tuple[Path, Path, Path], qr_start: float, speech_duration: float) -> tuple[Path, float]:
     language = item["language"]
     gender = item["gender"]
     frames = [ASSETS / f"jp-{gender}-{i:02}.png" for i in range(1, 4)]
@@ -199,14 +199,18 @@ def render_video(out_dir: Path, item: dict[str, Any], audio_path: Path, srt_path
             raise FileNotFoundError(image)
     disclosure, qr_overlay, end_card = overlays
     scene_images = [frames[0], frames[1], frames[2], frames[0], frames[1], frames[2], end_card]
-    scene_durations = SCENE_SECONDS + [END_SECONDS]
+    main_duration = max(sum(SCENE_SECONDS), math.ceil(speech_duration + 0.25))
+    total_duration = main_duration + END_SECONDS
+    scene_durations = SCENE_SECONDS.copy()
+    scene_durations[-1] += main_duration - sum(SCENE_SECONDS)
+    scene_durations.append(END_SECONDS)
     cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
     for image, seconds in zip(scene_images, scene_durations):
         cmd += ["-loop", "1", "-framerate", str(FPS), "-t", str(seconds), "-i", str(image)]
     audio_index = len(scene_images)
-    cmd += ["-i", str(audio_path), "-loop", "1", "-framerate", str(FPS), "-t", str(TOTAL_SECONDS), "-i", str(disclosure)]
+    cmd += ["-i", str(audio_path), "-loop", "1", "-framerate", str(FPS), "-t", str(total_duration), "-i", str(disclosure)]
     disclosure_index = audio_index + 1
-    cmd += ["-loop", "1", "-framerate", str(FPS), "-t", str(TOTAL_SECONDS), "-i", str(qr_overlay)]
+    cmd += ["-loop", "1", "-framerate", str(FPS), "-t", str(total_duration), "-i", str(qr_overlay)]
     qr_index = disclosure_index + 1
 
     graph = []
@@ -227,19 +231,19 @@ def render_video(out_dir: Path, item: dict[str, Any], audio_path: Path, srt_path
     graph.append(f"[{disclosure_index}:v]format=rgba[disc]")
     graph.append("[captioned][disc]overlay=0:0:shortest=1[branded]")
     graph.append(f"[{qr_index}:v]format=rgba[qr]")
-    graph.append(f"[branded][qr]overlay=0:0:enable='between(t,{qr_start:.3f},55)'[withqr]")
+    graph.append(f"[branded][qr]overlay=0:0:enable='between(t,{qr_start:.3f},{main_duration:.3f})'[withqr]")
     output = out_dir / f"{item['id']}.mp4"
     cmd += [
         "-filter_complex", ";".join(graph),
         "-map", "[withqr]", "-map", f"{audio_index}:a:0",
-        "-af", f"apad=pad_dur={TOTAL_SECONDS},loudnorm=I=-16:LRA=11:TP=-1.5",
-        "-t", str(TOTAL_SECONDS), "-r", str(FPS),
+        "-af", f"apad=pad_dur={total_duration},loudnorm=I=-16:LRA=11:TP=-1.5",
+        "-t", str(total_duration), "-r", str(FPS),
         "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart",
         str(output),
     ]
     subprocess.run(cmd, check=True)
-    return output
+    return output, total_duration
 
 
 def probe_video(path: Path) -> dict[str, Any]:
@@ -316,7 +320,7 @@ def main() -> None:
     }
 
     for item in campaigns:
-        audio, cues = synthesize_lines(pipelines[item["language"]], item["script"], item["voice"])
+        audio, cues = synthesize_lines(pipelines[item["language"]], item["script"], item["voice"], speed=1.05)
         audio, audio_metrics = normalize_voice(audio)
         audio_path = out_dir / f"{item['id']}.wav"
         sf.write(audio_path, audio, SAMPLE_RATE, subtype="PCM_16")
@@ -325,8 +329,11 @@ def main() -> None:
         url = f"{data['survey_base']}?lang={item['language']}&campaign={item['id']}"
         overlays = make_overlays(out_dir / item["id"], url, item["language"])
         qr_start = max(0.0, cues[-3]["start"])
-        video = render_video(out_dir, item, audio_path, srt_path, overlays, qr_start)
+        speech_duration = len(audio) / SAMPLE_RATE
+        video, expected_duration = render_video(out_dir, item, audio_path, srt_path, overlays, qr_start, speech_duration)
         video_report = probe_video(video)
+        if speech_duration > expected_duration - END_SECONDS:
+            raise RuntimeError(f"Speech is truncated by the end card: {item['id']}")
         result["qr_checks"].append({"campaign": item["id"], "decoded_url": url, "verified": True, "file": str((out_dir / item["id"] / "qr.png").relative_to(out_dir))})
         result["videos"].append({
             "campaign": item["id"],
@@ -339,6 +346,8 @@ def main() -> None:
             "audio": str(audio_path.relative_to(out_dir)),
             "audio_metrics": audio_metrics,
             "speech_duration_seconds": round(len(audio) / SAMPLE_RATE, 3),
+            "speech_fits_before_end_card": speech_duration <= expected_duration - END_SECONDS,
+            "end_card_duration_seconds": END_SECONDS,
             "qr_visible_from_seconds": round(qr_start, 3),
             **video_report,
         })
