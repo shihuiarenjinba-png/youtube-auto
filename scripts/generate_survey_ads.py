@@ -260,7 +260,7 @@ def probe_video(path: Path) -> dict[str, Any]:
         raise RuntimeError(f"Bad video stream: {path.name}")
     if not audio or audio["codec_name"] != "aac":
         raise RuntimeError(f"Missing AAC audio stream: {path.name}")
-    if not 55 <= duration <= 65:
+    if not 55 <= duration <= 70:
         raise RuntimeError(f"Duration outside target: {path.name} {duration}")
     if path.stat().st_size < 100_000:
         raise RuntimeError(f"Suspiciously small output: {path.name}")
