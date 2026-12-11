@@ -225,8 +225,8 @@ def render_video(out_dir: Path, item: dict[str, Any], audio_path: Path, srt_path
     subtitle_file = str(srt_path.resolve()).replace("\\", "/").replace(":", "\\:")
     font_name = "Noto Sans CJK JP" if language == "ja" else "DejaVu Sans"
     graph.append(
-        f"[base]subtitles=filename='{subtitle_file}':force_style='FontName={font_name},"
-        "FontSize=22,Outline=2,Shadow=0,MarginL=40,MarginR=420,MarginV=250,Alignment=2'[captioned]"
+        f"[base]subtitles=filename='{subtitle_file}':original_size=1080x1920:force_style='FontName={font_name},"
+        "FontSize=44,Outline=2,Shadow=0,MarginL=60,MarginR=420,MarginV=270,Alignment=2'[captioned]"
     )
     graph.append(f"[{disclosure_index}:v]format=rgba[disc]")
     graph.append("[captioned][disc]overlay=0:0:shortest=1[branded]")
