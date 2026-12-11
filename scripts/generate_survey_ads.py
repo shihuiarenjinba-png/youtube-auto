@@ -180,7 +180,8 @@ def voice_auditions(out_dir: Path, pipelines: dict[str, Any]) -> dict[str, Any]:
         "samples": [],
     }
     for language, voice, text in tests:
-        audio, metrics = synthesize_lines(pipelines[language], [text], voice, speed=0.94)
+        audio, _ = synthesize_lines(pipelines[language], [text], voice, speed=0.94)
+        audio, metrics = normalize_voice(audio)
         path = out_dir / "voice-auditions" / f"{language}-{voice}.wav"
         path.parent.mkdir(parents=True, exist_ok=True)
         sf.write(path, audio, SAMPLE_RATE, subtype="PCM_16")
