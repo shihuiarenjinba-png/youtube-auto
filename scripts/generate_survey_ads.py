@@ -154,16 +154,19 @@ def normalize_voice(samples: np.ndarray) -> tuple[np.ndarray, dict[str, float]]:
     return samples, report
 
 
-def synthesize_lines(pipeline: Any, lines: list[str | dict[str, str]], voice: str, *, speed: float = 1.05, pocket_model: Any = None, pocket_voice: Any = None) -> tuple[np.ndarray, list[dict[str, Any]]]:
+def synthesize_lines(pipeline: Any, lines: list[str | dict[str, str]], voice: str, *, speed: float = 1.05, pocket_parts_dir: Path | None = None) -> tuple[np.ndarray, list[dict[str, Any]]]:
     all_audio: list[np.ndarray] = []
     cues: list[dict[str, Any]] = []
     cursor = 0.25
     all_audio.append(np.zeros(round(cursor * SAMPLE_RATE), dtype=np.float32))
     for index, raw_line in enumerate(lines):
         line, caption = _line_text(raw_line)
-        if pocket_model is not None:
-            audio_tensor = pocket_model.generate_audio(pocket_voice, line)
-            chunks = [audio_tensor.detach().cpu().numpy().astype(np.float32).reshape(-1)]
+        if pocket_parts_dir is not None:
+            audio_file = pocket_parts_dir / "lines" / f"{index:02}.wav"
+            samples, sample_rate = sf.read(audio_file, dtype="float32")
+            if sample_rate != SAMPLE_RATE:
+                raise RuntimeError(f"Pocket TTS sample rate mismatch: {sample_rate} in {audio_file}")
+            chunks = [np.asarray(samples, dtype=np.float32).reshape(-1)]
         else:
             chunks = [np.asarray(audio, dtype=np.float32).reshape(-1) for _, _, audio in pipeline(line, voice=voice, speed=speed)]
         sentence = np.concatenate(chunks) if chunks else np.empty(0, dtype=np.float32)
@@ -236,7 +239,7 @@ def write_ass(cues: list[dict[str, Any]], path: Path, language: str) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def voice_auditions(out_dir: Path, pipelines: dict[str, Any], pocket_model: Any = None, pocket_voice: Any = None) -> dict[str, Any]:
+def voice_auditions(out_dir: Path, pipelines: dict[str, Any], pocket_audition_path: Path) -> dict[str, Any]:
     tests = [
         ("ja", "jf_alpha", "皆さんは、琉球大学の学生をどれくらい知っていますか？"),
         ("ja", "jf_tebukuro", "皆さんは、琉球大学の学生をどれくらい知っていますか？"),
@@ -260,12 +263,14 @@ def voice_auditions(out_dir: Path, pipelines: dict[str, Any], pocket_model: Any 
         path.parent.mkdir(parents=True, exist_ok=True)
         sf.write(path, audio, SAMPLE_RATE, subtype="PCM_16")
         report["samples"].append({"language": language, "voice": voice, "text": text, "file": str(path.relative_to(out_dir)), **metrics})
-    if pocket_model is not None:
+    if pocket_audition_path.is_file():
         text = "皆さんは、りゅうきゅう大学の学生をどれくらい知っていますか？"
-        audio = pocket_model.generate_audio(pocket_voice, text).detach().cpu().numpy().astype(np.float32)
+        audio, sample_rate = sf.read(pocket_audition_path, dtype="float32")
+        if sample_rate != SAMPLE_RATE:
+            raise RuntimeError(f"Pocket TTS audition has unexpected sample rate: {sample_rate}")
         audio, metrics = normalize_voice(audio)
         path = out_dir / "voice-auditions" / "ja-pocket-male_01.wav"
-        sf.write(path, audio, int(pocket_model.sample_rate), subtype="PCM_16")
+        sf.write(path, audio, SAMPLE_RATE, subtype="PCM_16")
         report["samples"].append({"language": "ja", "voice": "Pocket TTS synthetic male_01", "text": text, "file": str(path.relative_to(out_dir)), **metrics})
         report["alternative_voice"] = {
             "model": "takuma104/pocket-tts-ja-cc",
@@ -445,6 +450,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, default=ROOT / "output" / "survey-campaign-v2")
     parser.add_argument("--config", type=Path, default=ROOT / "campaign" / "survey_ads_v2.json")
+    parser.add_argument("--pocket-assets-dir", type=Path, default=ROOT / "output" / "survey-campaign-v2" / "pocket-tts-ja")
     args = parser.parse_args()
     out_dir = args.out.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -457,13 +463,12 @@ def main() -> None:
 
     from kokoro import KPipeline
 
-    from pocket_tts import TTSModel
-
-    pocket_model = TTSModel.load_model(config="hf://takuma104/pocket-tts-ja-cc/japanese.yaml@6bfc869a67f0a58fef45349d7f24c741c7ebb58c")
-    pocket_voice = pocket_model.get_state_for_audio_prompt("hf://takuma104/pocket-tts-ja-cc/voices/male_01.wav@6bfc869a67f0a58fef45349d7f24c741c7ebb58c")
-
     pipelines = {"ja": KPipeline(lang_code="j"), "en": KPipeline(lang_code="a")}
-    voice_report = voice_auditions(out_dir, pipelines, pocket_model, pocket_voice)
+    pocket_assets_dir = args.pocket_assets_dir.resolve()
+    pocket_audition_path = pocket_assets_dir / "audition.wav"
+    if not (pocket_assets_dir / "lines" / "00.wav").is_file() or not pocket_audition_path.is_file():
+        raise FileNotFoundError(f"Pocket TTS outputs are missing from {pocket_assets_dir}")
+    voice_report = voice_auditions(out_dir, pipelines, pocket_audition_path)
     result: dict[str, Any] = {
         "status": "rendered",
         "model": voice_report["model"],
@@ -479,8 +484,7 @@ def main() -> None:
         use_pocket = item.get("voice_engine") == "pocket-tts-ja-cc"
         audio, cues = synthesize_lines(
             pipelines[item["language"]], item["script"], item["voice"], speed=1.06,
-            pocket_model=pocket_model if use_pocket else None,
-            pocket_voice=pocket_voice if use_pocket else None,
+            pocket_parts_dir=pocket_assets_dir if use_pocket else None,
         )
         audio, audio_metrics = normalize_voice(audio)
         audio_path = out_dir / f"{item['id']}.wav"
@@ -564,7 +568,7 @@ def main() -> None:
         "",
         "## Regenerate",
         "",
-        "On Ubuntu with FFmpeg and Noto CJK fonts, install requirements-video.txt and run scripts/generate_survey_ads.py --config campaign/survey_ads_v2.json --out output/survey-campaign-v2.",
+        "On Ubuntu with FFmpeg and Noto CJK fonts, install requirements-video.txt. Generate the Pocket TTS files in an isolated Python environment with requirements-pocket-tts.txt and scripts/generate_pocket_jp_voice.py, then run scripts/generate_survey_ads.py --config campaign/survey_ads_v2.json --out output/survey-campaign-v2 --pocket-assets-dir output/survey-campaign-v2/pocket-tts-ja.",
     ]
     (out_dir / "README.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 

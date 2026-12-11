@@ -8,7 +8,9 @@ on:
       - "campaign/survey_ads.json"
       - "campaign/survey_ads_v2.json"
       - "scripts/generate_survey_ads.py"
+      - "scripts/generate_pocket_jp_voice.py"
       - "requirements-video.txt"
+      - "requirements-pocket-tts.txt"
       - ".github/workflows/build-survey-campaign-videos.yml"
   workflow_dispatch:
 
@@ -34,6 +36,9 @@ jobs:
           sudo apt-get install --yes ffmpeg fonts-noto-cjk
           python -m pip install --upgrade pip
           python -m pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-video.txt
+          python -m venv /tmp/pocket-tts-env
+          /tmp/pocket-tts-env/bin/python -m pip install --upgrade pip
+          /tmp/pocket-tts-env/bin/python -m pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-pocket-tts.txt
           python -m unidic download
       - name: Render, subtitle, QR-check, and probe deliverables
         shell: bash
@@ -42,7 +47,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p output/survey-campaign-v2
-          python scripts/generate_survey_ads.py --config campaign/survey_ads_v2.json --out output/survey-campaign-v2 2>&1 | tee output/survey-campaign-v2/build.log
+          /tmp/pocket-tts-env/bin/python scripts/generate_pocket_jp_voice.py --config campaign/survey_ads_v2.json --out output/survey-campaign-v2/pocket-tts-ja 2>&1 | tee output/survey-campaign-v2/pocket-tts.log
+          python scripts/generate_survey_ads.py --config campaign/survey_ads_v2.json --out output/survey-campaign-v2 --pocket-assets-dir output/survey-campaign-v2/pocket-tts-ja 2>&1 | tee output/survey-campaign-v2/build.log
           for variant in jp-female jp-male en-female en-male; do
             test -s "output/survey-campaign-v2/${variant}.mp4"
           done
