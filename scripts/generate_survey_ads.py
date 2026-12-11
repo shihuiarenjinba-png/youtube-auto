@@ -308,6 +308,36 @@ def verify_video_qr(path: Path, expected_url: str) -> dict[str, Any]:
     return {"campaign": path.stem, "decoded_url": decoded, "verified_from_finished_mp4": True, "frame_time_seconds": round(frame_time, 3)}
 
 
+def make_review_contact_sheet(out_dir: Path, campaigns: list[dict[str, Any]]) -> Path:
+    frames: list[list[Image.Image]] = []
+    for label, offset in (("opening hook", 1.5), ("caption sample", 20.0), ("QR end card", None)):
+        row = []
+        for item in campaigns:
+            path = out_dir / f"{item['id']}.mp4"
+            capture = cv2.VideoCapture(str(path))
+            fps = capture.get(cv2.CAP_PROP_FPS) or FPS
+            duration = capture.get(cv2.CAP_PROP_FRAME_COUNT) / fps
+            timestamp = duration - 2.0 if offset is None else offset
+            capture.set(cv2.CAP_PROP_POS_MSEC, timestamp * 1000)
+            ok, frame = capture.read()
+            capture.release()
+            if not ok:
+                raise RuntimeError(f"Could not make visual review frame for {item['id']} ({label})")
+            image = Image.fromarray(cv2.cvtColor(cv2.resize(frame, (270, 480)), cv2.COLOR_BGR2RGB))
+            draw = ImageDraw.Draw(image)
+            draw.rectangle((0, 0, 270, 34), fill=(0, 0, 0))
+            draw.text((8, 8), f"{item['id']} | {label}", font=font(14, bold=True), fill="white")
+            row.append(image)
+        frames.append(row)
+    sheet = Image.new("RGB", (1080, 1440), "#d9dee6")
+    for row_index, row in enumerate(frames):
+        for column_index, frame in enumerate(row):
+            sheet.paste(frame, (column_index * 270, row_index * 480))
+    path = out_dir / "review-contact-sheet.jpg"
+    sheet.save(path, quality=92)
+    return path
+
+
 def write_bgm_comparison(out_dir: Path, speech_path: Path) -> dict[str, Any]:
     """Create a listening prototype only; repository music has no per-track rights record."""
     folder = out_dir / "bgm-comparison"
@@ -340,7 +370,7 @@ def write_bgm_comparison(out_dir: Path, speech_path: Path) -> dict[str, Any]:
     return {"available": True, "without_bgm": dry_path.name, "with_bgm": with_path.name, "track": track_path.name, "relative_music_gain": 0.035, "production_use": False, "reason": "No per-track commercial rights/attribution record was available."}
 
 
-def render_video(out_dir: Path, item: dict[str, Any], audio_path: Path, ass_path: Path, overlays: tuple[Path, Path, Path, Path], qr_start: float, speech_duration: float) -> tuple[Path, float]:
+def render_video(out_dir: Path, item: dict[str, Any], audio_path: Path, ass_path: Path, overlays: tuple[Path, Path, Path, Path], speech_duration: float) -> tuple[Path, float]:
     language = item["language"]
     gender = item["gender"]
     frames = [ASSETS / f"jp-{gender}-{i:02}.png" for i in range(1, 4)]
@@ -473,6 +503,8 @@ def main() -> None:
         "status": "rendered",
         "model": voice_report["model"],
         "model_license": voice_report["model_license"],
+        "subtitle_font_size_px": CAPTION_SIZE,
+        "opening_hook_visible_seconds": 3,
         "videos": [],
         "qr_checks": [],
         "survey_urls": [],
@@ -495,9 +527,8 @@ def main() -> None:
         write_ass(cues, ass_path, item["language"])
         url = f"{data['survey_base']}?lang={item['language']}&campaign={item['id']}"
         overlays = make_overlays(out_dir / item["id"], url, item["language"])
-        qr_start = max(0.0, cues[-3]["start"])
         speech_duration = len(audio) / SAMPLE_RATE
-        video, expected_duration = render_video(out_dir, item, audio_path, ass_path, overlays, qr_start, speech_duration)
+        video, expected_duration = render_video(out_dir, item, audio_path, ass_path, overlays, speech_duration)
         video_report = probe_video(video)
         if speech_duration > expected_duration - END_SECONDS:
             raise RuntimeError(f"Speech is truncated by the end card: {item['id']}")
@@ -508,7 +539,7 @@ def main() -> None:
             "description": item["description"],
             "survey_url": url,
             "profile_url": f"{data['survey_base']}?lang={item['language']}&campaign={data['profile_campaigns'][item['language']]}",
-            "voice": item["voice"],
+            "voice": "Pocket TTS synthetic male_01" if use_pocket else item["voice"],
             "script_subtitles": str(srt_path.relative_to(out_dir)),
             "burned_subtitle_track": str(ass_path.relative_to(out_dir)),
             "audio": str(audio_path.relative_to(out_dir)),
@@ -516,13 +547,14 @@ def main() -> None:
             "speech_duration_seconds": round(len(audio) / SAMPLE_RATE, 3),
             "speech_fits_before_end_card": speech_duration <= expected_duration - END_SECONDS,
             "end_card_duration_seconds": END_SECONDS,
-            "qr_visible_from_seconds": round(qr_start, 3),
+            "qr_visible_from_seconds": round(expected_duration - END_SECONDS, 3),
             **video_report,
         })
         print(f"Rendered {item['id']}: {video_report['duration_seconds']}s, {video_report['bytes']} bytes")
 
     result["survey_urls"] = verify_urls(data["survey_base"], campaigns)
     result["bgm_comparison"] = write_bgm_comparison(out_dir, out_dir / "jp-male.wav")
+    result["visual_review_contact_sheet"] = make_review_contact_sheet(out_dir, campaigns).name
     (out_dir / "quality-report.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     posts = [
         "# Survey campaign post copy", "",
