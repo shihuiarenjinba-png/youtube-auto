@@ -1,0 +1,47 @@
+name: Build bilingual survey campaign videos
+
+on:
+  push:
+    branches: ["codex/market-survey-ads-phase2"]
+    paths:
+      - "assets/survey-campaign/**"
+      - "campaign/survey_ads.json"
+      - "scripts/generate_survey_ads.py"
+      - "requirements-video.txt"
+      - ".github/workflows/build-survey-campaign-videos.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-video.txt
+      - name: Install licensed local TTS and video tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes ffmpeg fonts-noto-cjk
+          python -m pip install --upgrade pip
+          python -m pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-video.txt
+      - name: Render, subtitle, QR-check, and probe deliverables
+        env:
+          HF_HUB_DISABLE_TELEMETRY: "1"
+        run: |
+          mkdir -p output/survey-campaign
+          python scripts/generate_survey_ads.py --out output/survey-campaign 2>&1 | tee output/survey-campaign/build.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: survey-campaign-video-deliverables
+          path: output/survey-campaign/
+          if-no-files-found: error
+          retention-days: 30

@@ -1,0 +1,7 @@
+kokoro==0.9.4
+misaki[ja]>=0.7.4,<0.8
+numpy==1.26.4
+soundfile==0.13.1
+qrcode[pil]==8.2
+opencv-python-headless==4.10.0.84
+torch==2.6.0+cpu
