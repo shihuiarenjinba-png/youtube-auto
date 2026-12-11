@@ -162,6 +162,29 @@ def write_srt(cues: list[dict[str, Any]], path: Path) -> None:
     path.write_text("\n".join(rows), encoding="utf-8")
 
 
+def ass_time(seconds: float) -> str:
+    centiseconds = round(seconds * 100)
+    hours, centiseconds = divmod(centiseconds, 360000)
+    minutes, centiseconds = divmod(centiseconds, 6000)
+    whole_seconds, centiseconds = divmod(centiseconds, 100)
+    return f"{hours}:{minutes:02}:{whole_seconds:02}.{centiseconds:02}"
+
+
+def write_ass(cues: list[dict[str, Any]], path: Path, language: str) -> None:
+    font_name = "Noto Sans CJK JP" if language == "ja" else "DejaVu Sans"
+    lines = [
+        "[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920",
+        "WrapStyle: 2", "ScaledBorderAndShadow: yes", "", "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+        f"Style: Default,{font_name},44,&H00FFFFFF,&H000000FF,&HCC000000,&H80000000,0,0,1,3,0,2,60,420,270,1",
+        "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+    ]
+    for cue in cues:
+        text = cue["text"].replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}").replace("\n", "\\N")
+        lines.append(f"Dialogue: 0,{ass_time(cue['start'])},{ass_time(cue['end'])},Default,,0,0,0,,{text}")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def voice_auditions(out_dir: Path, pipelines: dict[str, Any]) -> dict[str, Any]:
     tests = [
         ("ja", "jf_alpha", "皆さんは、琉球大学の学生をどれくらい知っていますか？"),
@@ -190,7 +213,7 @@ def voice_auditions(out_dir: Path, pipelines: dict[str, Any]) -> dict[str, Any]:
     return report
 
 
-def render_video(out_dir: Path, item: dict[str, Any], audio_path: Path, srt_path: Path, overlays: tuple[Path, Path, Path], qr_start: float, speech_duration: float) -> tuple[Path, float]:
+def render_video(out_dir: Path, item: dict[str, Any], audio_path: Path, ass_path: Path, overlays: tuple[Path, Path, Path], qr_start: float, speech_duration: float) -> tuple[Path, float]:
     language = item["language"]
     gender = item["gender"]
     frames = [ASSETS / f"jp-{gender}-{i:02}.png" for i in range(1, 4)]
@@ -222,12 +245,8 @@ def render_video(out_dir: Path, item: dict[str, Any], audio_path: Path, srt_path
         )
     labels = "".join(f"[v{i}]" for i in range(len(scene_images)))
     graph.append(f"{labels}concat=n={len(scene_images)}:v=1:a=0[base]")
-    subtitle_file = str(srt_path.resolve()).replace("\\", "/").replace(":", "\\:")
-    font_name = "Noto Sans CJK JP" if language == "ja" else "DejaVu Sans"
-    graph.append(
-        f"[base]subtitles=filename='{subtitle_file}':original_size=1080x1920:force_style='FontName={font_name},"
-        "FontSize=44,Outline=2,Shadow=0,MarginL=60,MarginR=420,MarginV=270,Alignment=2'[captioned]"
-    )
+    subtitle_file = str(ass_path.resolve()).replace("\\", "/").replace(":", "\\:")
+    graph.append(f"[base]ass=filename='{subtitle_file}'[captioned]")
     graph.append(f"[{disclosure_index}:v]format=rgba[disc]")
     graph.append("[captioned][disc]overlay=0:0:shortest=1[branded]")
     graph.append(f"[{qr_index}:v]format=rgba[qr]")
@@ -326,11 +345,13 @@ def main() -> None:
         sf.write(audio_path, audio, SAMPLE_RATE, subtype="PCM_16")
         srt_path = out_dir / f"{item['id']}.srt"
         write_srt(cues, srt_path)
+        ass_path = out_dir / f"{item['id']}.ass"
+        write_ass(cues, ass_path, item["language"])
         url = f"{data['survey_base']}?lang={item['language']}&campaign={item['id']}"
         overlays = make_overlays(out_dir / item["id"], url, item["language"])
         qr_start = max(0.0, cues[-3]["start"])
         speech_duration = len(audio) / SAMPLE_RATE
-        video, expected_duration = render_video(out_dir, item, audio_path, srt_path, overlays, qr_start, speech_duration)
+        video, expected_duration = render_video(out_dir, item, audio_path, ass_path, overlays, qr_start, speech_duration)
         video_report = probe_video(video)
         if speech_duration > expected_duration - END_SECONDS:
             raise RuntimeError(f"Speech is truncated by the end card: {item['id']}")
@@ -343,6 +364,7 @@ def main() -> None:
             "profile_url": f"{data['survey_base']}?lang={item['language']}&campaign={data['profile_campaigns'][item['language']]}",
             "voice": item["voice"],
             "script_subtitles": str(srt_path.relative_to(out_dir)),
+            "burned_subtitle_track": str(ass_path.relative_to(out_dir)),
             "audio": str(audio_path.relative_to(out_dir)),
             "audio_metrics": audio_metrics,
             "speech_duration_seconds": round(len(audio) / SAMPLE_RATE, 3),
