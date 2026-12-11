@@ -198,7 +198,7 @@ def ass_time(seconds: float) -> str:
     return f"{hours}:{minutes:02}:{whole_seconds:02}.{centiseconds:02}"
 
 
-def write_ass(cues: list[dict[str, Any]], path: Path, language: str) -> None:
+def write_ass(cues: list[dict[str, Any]], path: Path, language: str) -> dict[str, int]:
     font_name = "Noto Sans CJK JP" if language == "ja" else "DejaVu Sans"
     lines = [
         "[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920",
@@ -207,8 +207,9 @@ def write_ass(cues: list[dict[str, Any]], path: Path, language: str) -> None:
         f"Style: Default,{font_name},{CAPTION_SIZE},&H00FFFFFF,&H000000FF,&HCC000000,&H80000000,1,0,1,4,1,2,55,230,320,1",
         "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
+    max_lines = 0
     for cue in cues:
-        max_width = 770
+        max_width = 840
         measure_font = font(CAPTION_SIZE, bold=True)
         wrapped: list[str] = []
         current = ""
@@ -232,11 +233,14 @@ def write_ass(cues: list[dict[str, Any]], path: Path, language: str) -> None:
                 current = candidate
         if current:
             wrapped.append(current)
-        # Merge very short final fragments where possible while preserving readable line widths.
+        if len(wrapped) > 3:
+            raise RuntimeError(f"Caption exceeds three lines ({len(wrapped)}): {cue['text']}")
+        max_lines = max(max_lines, len(wrapped))
         escaped = [line.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}") for line in wrapped]
         text = r"\N".join(escaped)
         lines.append(f"Dialogue: 0,{ass_time(cue['start'])},{ass_time(cue['end'])},Default,,55,230,320,,{{\\an2\\pos(470,1510)}}{text}")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return {"cue_count": len(cues), "max_lines_per_caption": max_lines, "font_size_px": CAPTION_SIZE}
 
 
 def voice_auditions(out_dir: Path, pipelines: dict[str, Any], pocket_audition_path: Path) -> dict[str, Any]:
@@ -524,7 +528,7 @@ def main() -> None:
         srt_path = out_dir / f"{item['id']}.srt"
         write_srt(cues, srt_path)
         ass_path = out_dir / f"{item['id']}.ass"
-        write_ass(cues, ass_path, item["language"])
+        caption_layout = write_ass(cues, ass_path, item["language"])
         url = f"{data['survey_base']}?lang={item['language']}&campaign={item['id']}"
         overlays = make_overlays(out_dir / item["id"], url, item["language"])
         speech_duration = len(audio) / SAMPLE_RATE
@@ -542,6 +546,7 @@ def main() -> None:
             "voice": "Pocket TTS synthetic male_01" if use_pocket else item["voice"],
             "script_subtitles": str(srt_path.relative_to(out_dir)),
             "burned_subtitle_track": str(ass_path.relative_to(out_dir)),
+            "caption_layout": caption_layout,
             "audio": str(audio_path.relative_to(out_dir)),
             "audio_metrics": audio_metrics,
             "speech_duration_seconds": round(len(audio) / SAMPLE_RATE, 3),
