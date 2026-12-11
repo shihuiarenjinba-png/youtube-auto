@@ -9,6 +9,7 @@ import json
 import math
 import shutil
 import subprocess
+import textwrap
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -176,12 +177,17 @@ def write_ass(cues: list[dict[str, Any]], path: Path, language: str) -> None:
         "[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920",
         "WrapStyle: 2", "ScaledBorderAndShadow: yes", "", "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        f"Style: Default,{font_name},44,&H00FFFFFF,&H000000FF,&HCC000000,&H80000000,0,0,1,3,0,2,60,420,320,1",
+        f"Style: Default,{font_name},38,&H00FFFFFF,&H000000FF,&HCC000000,&H80000000,0,0,1,3,0,2,40,420,320,1",
         "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
     for cue in cues:
-        text = cue["text"].replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}").replace("\n", "\\N")
-        lines.append(f"Dialogue: 0,{ass_time(cue['start'])},{ass_time(cue['end'])},Default,,60,420,320,,{text}")
+        if language == "ja":
+            wrapped = [cue["text"][i:i + 14] for i in range(0, len(cue["text"]), 14)]
+        else:
+            wrapped = textwrap.wrap(cue["text"], width=28, break_long_words=True, break_on_hyphens=False)
+        escaped = [line.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}") for line in wrapped]
+        text = r"\N".join(escaped)
+        lines.append(f"Dialogue: 0,{ass_time(cue['start'])},{ass_time(cue['end'])},Default,,40,420,320,,{{\\an2\\pos(350,1570)}}{text}")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
