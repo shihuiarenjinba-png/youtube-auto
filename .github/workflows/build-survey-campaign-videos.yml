@@ -6,6 +6,7 @@ on:
     paths:
       - "assets/survey-campaign/**"
       - "campaign/survey_ads.json"
+      - "campaign/survey_ads_v2.json"
       - "scripts/generate_survey_ads.py"
       - "requirements-video.txt"
       - ".github/workflows/build-survey-campaign-videos.yml"
@@ -40,14 +41,15 @@ jobs:
           HF_HUB_DISABLE_TELEMETRY: "1"
         run: |
           set -euo pipefail
-          mkdir -p output/survey-campaign
-          python scripts/generate_survey_ads.py --out output/survey-campaign 2>&1 | tee output/survey-campaign/build.log
+          mkdir -p output/survey-campaign-v2
+          python scripts/generate_survey_ads.py --config campaign/survey_ads_v2.json --out output/survey-campaign-v2 2>&1 | tee output/survey-campaign-v2/build.log
           for variant in jp-female jp-male en-female en-male; do
-            test -s "output/survey-campaign/${variant}.mp4"
+            test -s "output/survey-campaign-v2/${variant}.mp4"
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: survey-campaign-video-deliverables
-          path: output/survey-campaign/
+          name: survey-campaign-v2-video-deliverables
+          path: output/survey-campaign-v2/
           if-no-files-found: error
           retention-days: 30
+

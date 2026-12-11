@@ -1,0 +1,98 @@
+{
+  "survey_base": "https://question-for-market-production.lingering-salad-74bc.workers.dev/",
+  "profile_campaigns": {
+    "ja": "direct",
+    "en": "direct"
+  },
+  "campaigns": [
+    {
+      "id": "jp-female",
+      "language": "ja",
+      "gender": "female",
+      "voice": "jf_alpha",
+      "title": "企業と学生の新しい接点を考える｜琉球大学の学生との交流ニーズ調査",
+      "description": "学生の視点を、企業の次の可能性につなげるには？沖縄で学ぶ学生との交流について、企業・事業者のみなさまのご意見を募集する需要調査です。プロフィールのリンクや動画内のQRコードからご参加ください。\n\nこれは独立した事業構想の調査です。琉球大学の公認事業ではなく、サービスの実施を約束するものでもありません。出演者はAIで生成した架空の成人です。\n\n#沖縄 #学生交流 #企業マーケティング #市場調査",
+      "script": [
+        "皆さんは、琉球大学の学生をどれくらい知っていますか？",
+        "ここ沖縄で学ぶ学生たちには、さまざまな考え方や新しい視点があります。",
+        "そんな学生の声を、御社のこれからの事業に活かしてみませんか？",
+        "例えば、商品やサービスについて意見を聞いたり、PRやイベントを通じて学生と接点を持ったり。",
+        "直接話すことから、新しいアイデアが生まれるかもしれません。",
+        "企業と学生がつながる方法は、一つではありません。",
+        "私たちは、双方にとって価値のある、新しい交流の形を考えています。",
+        "御社なら、学生とどのような取り組みをしてみたいですか？",
+        "ぜひ、プロフィールのリンクや画面のQRコードから、ご意見をお聞かせください。",
+        "学生の声を、企業の次の可能性へ。"
+      ]
+    },
+    {
+      "id": "jp-male",
+      "language": "ja",
+      "gender": "male",
+      "voice": "jm_kumo",
+      "title": "企業と学生の新しい接点を考える｜琉球大学の学生との交流ニーズ調査",
+      "description": "学生の視点を、企業の次の可能性につなげるには？沖縄で学ぶ学生との交流について、企業・事業者のみなさまのご意見を募集する需要調査です。プロフィールのリンクや動画内のQRコードからご参加ください。\n\nこれは独立した事業構想の調査です。琉球大学の公認事業ではなく、サービスの実施を約束するものでもありません。出演者はAIで生成した架空の成人です。\n\n音声: Pocket TTS Japanese (CC BY 4.0)。帰属表示はlicenses.mdをご確認ください。\n\n#沖縄 #学生交流 #企業マーケティング #市場調査",
+      "script": [
+        {
+          "speech": "皆さんは、りゅうきゅう大学の学生をどれくらい知っていますか？",
+          "caption": "皆さんは、琉球大学の学生をどれくらい知っていますか？"
+        },
+        "ここ沖縄で学ぶ学生たちには、さまざまな考え方や新しい視点があります。",
+        "そんな学生の声を、御社のこれからの事業に活かしてみませんか？",
+        "例えば、商品やサービスについて意見を聞いたり、PRやイベントを通じて学生と接点を持ったり。",
+        "直接話すことから、新しいアイデアが生まれるかもしれません。",
+        "企業と学生がつながる方法は、一つではありません。",
+        "私たちは、双方にとって価値のある、新しい交流の形を考えています。",
+        "御社なら、学生とどのような取り組みをしてみたいですか？",
+        "ぜひ、プロフィールのリンクや画面のQRコードから、ご意見をお聞かせください。",
+        "学生の声を、企業の次の可能性へ。"
+      ],
+      "voice_engine": "pocket-tts-ja-cc"
+    },
+    {
+      "id": "en-female",
+      "language": "en",
+      "gender": "female",
+      "voice": "af_bella",
+      "title": "What Could Student Perspectives Bring to Your Business? | Japan Survey",
+      "description": "What kinds of connections between businesses and university students in Japan would be useful to you? Share your perspective through the profile link or the QR code shown in the video.\n\nThis is independent research for a proposed initiative, not a university-endorsed program or a promise of service. The presenter is a fictional adult generated with AI.\n\n#Japan #StudentEngagement #MarketResearch #BusinessCommunity",
+      "script": [
+        "How well do you know university students in Japan?",
+        "They bring different perspectives, fresh ideas, and new ways of looking at the world.",
+        "What if those perspectives could help shape the future of your business?",
+        "Imagine hearing feedback on your products or services.",
+        "You could introduce your business to students, or connect through events and conversations.",
+        "There is no single way for businesses and students to work together.",
+        "We are exploring new opportunities that create value for both sides, starting in Japan.",
+        "Whether your business is based in Japan or elsewhere, we would like to hear what interests you.",
+        "That includes whether English-language engagement would be useful.",
+        "What would you like to explore with university students?",
+        "Please share your perspective from the link in our profile or the on-screen QR code.",
+        "Student voices. New possibilities for your business."
+      ]
+    },
+    {
+      "id": "en-male",
+      "language": "en",
+      "gender": "male",
+      "voice": "am_michael",
+      "title": "What Could Student Perspectives Bring to Your Business? | Japan Survey",
+      "description": "What kinds of connections between businesses and university students in Japan would be useful to you? Share your perspective through the profile link or the QR code shown in the video.\n\nThis is independent research for a proposed initiative, not a university-endorsed program or a promise of service. The presenter is a fictional adult generated with AI.\n\n#Japan #StudentEngagement #MarketResearch #BusinessCommunity",
+      "script": [
+        "How well do you know university students in Japan?",
+        "They bring different perspectives, fresh ideas, and new ways of looking at the world.",
+        "What if those perspectives could help shape the future of your business?",
+        "Imagine hearing feedback on your products or services.",
+        "You could introduce your business to students, or connect through events and conversations.",
+        "There is no single way for businesses and students to work together.",
+        "We are exploring new opportunities that create value for both sides, starting in Japan.",
+        "Whether your business is based in Japan or elsewhere, we would like to hear what interests you.",
+        "That includes whether English-language engagement would be useful.",
+        "What would you like to explore with university students?",
+        "Please share your perspective from the link in our profile or the on-screen QR code.",
+        "Student voices. New possibilities for your business."
+      ]
+    }
+  ]
+}
+
