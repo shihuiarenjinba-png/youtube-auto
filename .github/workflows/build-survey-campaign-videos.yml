@@ -52,7 +52,8 @@ jobs:
           set -euo pipefail
           mkdir -p output
           /tmp/pocket-tts-env/bin/python scripts/generate_pocket_jp_voice.py --config campaign/survey_ads_v2_1.json --out /tmp/pocket-tts-ja 2>&1 | tee /tmp/pocket-tts.log
-          python scripts/generate_survey_ads.py --config campaign/survey_ads_v2_1.json --out output/survey-campaign-v2.1 --pocket-assets-dir /tmp/pocket-tts-ja 2>&1 | tee output/survey-campaign-v2.1/build.log
+          python scripts/generate_survey_ads.py --config campaign/survey_ads_v2_1.json --out output/survey-campaign-v2.1 --pocket-assets-dir /tmp/pocket-tts-ja 2>&1 | tee /tmp/survey-campaign-build.log
+          cp /tmp/survey-campaign-build.log output/survey-campaign-v2.1/build.log
           cp /tmp/pocket-tts.log output/survey-campaign-v2.1/pocket-tts.log
           for variant in jp-female jp-male en-female en-male; do
             test -s "output/survey-campaign-v2.1/${variant}.mp4"
