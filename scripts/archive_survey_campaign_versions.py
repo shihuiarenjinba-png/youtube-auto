@@ -35,7 +35,9 @@ def archive_version(source: Path, destination: Path) -> dict:
             })
     manifest = {"source": str(source), "files": files}
     (destination / "archive-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    zip_path = destination.with_suffix(".zip")
+    # Append .zip to version labels such as "version-2.1"; with_suffix()
+    # would incorrectly collapse that label to "version-2.zip".
+    zip_path = destination.parent / f"{destination.name}.zip"
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
         for path in sorted(destination.rglob("*")):
             if path.is_file():
