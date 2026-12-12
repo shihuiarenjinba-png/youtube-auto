@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import hashlib
 import json
 import math
@@ -11,6 +12,7 @@ import re
 import shutil
 import subprocess
 import urllib.request
+import html
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +28,7 @@ CONFIG = ROOT / "campaign" / "survey_ads.json"
 ASSETS = ROOT / "assets" / "survey-campaign" / "presenters"
 SCENE_SECONDS = [7, 10, 8, 9, 12, 9]
 END_SECONDS = 5
-TOTAL_SECONDS = sum(SCENE_SECONDS) + END_SECONDS
+QR_LEAD_SECONDS = 0.8
 FPS = 30
 SAMPLE_RATE = 24000
 SILENCE_SECONDS = 0.30
@@ -137,50 +139,150 @@ def normalize_voice(samples: np.ndarray) -> tuple[np.ndarray, dict[str, float]]:
     samples = np.asarray(samples, dtype=np.float32).reshape(-1)
     if len(samples) == 0 or not np.isfinite(samples).all():
         raise RuntimeError("TTS returned empty or invalid audio")
-    peak = float(np.max(np.abs(samples)))
-    if peak <= 1e-7:
+    peak_before = float(np.max(np.abs(samples)))
+    if peak_before <= 1e-7:
         raise RuntimeError("TTS returned silence")
-    samples = samples * min(0.95 / peak, 1.5)
+    clipped_before = int(np.count_nonzero(np.abs(samples) >= 1.0))
+    samples = samples * min(0.95 / peak_before, 1.5)
+    peak_after = float(np.max(np.abs(samples)))
     frame = max(1, int(SAMPLE_RATE * 0.05))
     blocks = samples[: len(samples) // frame * frame].reshape(-1, frame)
     rms = np.sqrt(np.mean(blocks * blocks, axis=1))
     active = float(np.mean(rms > 10 ** (-50 / 20))) if len(rms) else 0.0
     report = {
         "duration_seconds": round(len(samples) / SAMPLE_RATE, 3),
-        "peak_dbfs_before_normalization": round(20 * math.log10(max(peak, 1e-7)), 2),
+        "peak_dbfs_before_normalization": round(20 * math.log10(max(peak_before, 1e-7)), 2),
+        "peak_dbfs_after_normalization": round(20 * math.log10(max(peak_after, 1e-7)), 2),
+        "clipped_samples_before_normalization": clipped_before,
+        "clipped_samples_after_normalization": int(np.count_nonzero(np.abs(samples) >= 1.0)),
         "rms_dbfs": round(20 * math.log10(max(float(np.sqrt(np.mean(samples * samples))), 1e-7)), 2),
         "active_50ms_frame_ratio": round(active, 4),
     }
     return samples, report
 
 
-def synthesize_lines(pipeline: Any, lines: list[str | dict[str, str]], voice: str, *, speed: float = 1.05, pocket_parts_dir: Path | None = None) -> tuple[np.ndarray, list[dict[str, Any]]]:
+def _prosody(value: str | dict[str, Any], default_speed: float) -> dict[str, Any]:
+    raw = value.get("prosody", {}) if isinstance(value, dict) else {}
+    return {
+        "role": raw.get("role", "neutral"),
+        "speed": float(raw.get("speed", default_speed)),
+        "pause_after_seconds": float(raw.get("pause_after_seconds", 0.30)),
+        "gain_db": float(raw.get("gain_db", 0.0)),
+        "pitch_shift_semitones": float(raw.get("pitch_shift_semitones", 0.0)),
+        "emphasis_words": list(raw.get("emphasis_words", [])),
+        "emphasis_gain_db": float(raw.get("emphasis_gain_db", 1.0)),
+    }
+
+
+def _token_emphasis_windows(tokens: list[Any], phrases: list[str], duration: float) -> list[tuple[float, float]]:
+    token_words: list[tuple[str, float, float]] = []
+    for token in tokens:
+        text = str(getattr(token, "text", ""))
+        start = getattr(token, "start_ts", None)
+        end = getattr(token, "end_ts", None)
+        if start is None or end is None:
+            continue
+        for word in re.findall(r"[\w'-]+", text.casefold()):
+            token_words.append((word, max(0.0, float(start)), min(duration, float(end))))
+    windows = []
+    for phrase in phrases:
+        words = re.findall(r"[\w'-]+", phrase.casefold())
+        if not words:
+            continue
+        for offset in range(0, len(token_words) - len(words) + 1):
+            if [row[0] for row in token_words[offset:offset + len(words)]] == words:
+                windows.append((token_words[offset][1], token_words[offset + len(words) - 1][2]))
+                break
+    return [(start, end) for start, end in windows if end > start]
+
+
+def _gain_shape(length: int, sample_rate: int, base_db: float, emphasis: list[tuple[float, float]], emphasis_db: float) -> np.ndarray:
+    if length == 0:
+        return np.empty(0, dtype=np.float32)
+    db = np.full(length, base_db, dtype=np.float32)
+    ramp = max(1, round(0.08 * sample_rate))
+    for start_s, end_s in emphasis:
+        left = max(0, min(length, round(start_s * sample_rate)))
+        right = max(left, min(length, round(end_s * sample_rate)))
+        if right <= left:
+            continue
+        envelope = np.ones(right - left, dtype=np.float32)
+        ramp_n = min(ramp, max(1, (right - left) // 2))
+        if ramp_n > 1:
+            ramp_in = 0.5 - 0.5 * np.cos(np.linspace(0.0, math.pi, ramp_n, dtype=np.float32))
+            envelope[:ramp_n] = ramp_in
+            envelope[-ramp_n:] = ramp_in[::-1]
+        db[left:right] += envelope * emphasis_db
+    return np.power(10.0, db / 20.0).astype(np.float32)
+
+
+def synthesize_lines(pipeline: Any, lines: list[str | dict[str, Any]], voice: str, *, speed: float = 1.05, pocket_parts_dir: Path | None = None, default_pause: float = 0.30) -> tuple[np.ndarray, list[dict[str, Any]], list[dict[str, Any]]]:
     all_audio: list[np.ndarray] = []
     cues: list[dict[str, Any]] = []
+    settings: list[dict[str, Any]] = []
     cursor = 0.25
     all_audio.append(np.zeros(round(cursor * SAMPLE_RATE), dtype=np.float32))
     for index, raw_line in enumerate(lines):
         line, caption = _line_text(raw_line)
+        p = _prosody(raw_line, speed)
+        if not isinstance(raw_line, dict) or not raw_line.get("prosody"):
+            p["pause_after_seconds"] = default_pause
         if pocket_parts_dir is not None:
             audio_file = pocket_parts_dir / "lines" / f"{index:02}.wav"
             samples, sample_rate = sf.read(audio_file, dtype="float32")
             if sample_rate != SAMPLE_RATE:
                 raise RuntimeError(f"Pocket TTS sample rate mismatch: {sample_rate} in {audio_file}")
-            chunks = [np.asarray(samples, dtype=np.float32).reshape(-1)]
+            chunks = [(np.asarray(samples, dtype=np.float32).reshape(-1), [])]
         else:
-            chunks = [np.asarray(audio, dtype=np.float32).reshape(-1) for _, _, audio in pipeline(line, voice=voice, speed=speed)]
-        sentence = np.concatenate(chunks) if chunks else np.empty(0, dtype=np.float32)
+            chunks = []
+            for result in pipeline(line, voice=voice, speed=p["speed"]):
+                audio = getattr(result, "audio", None)
+                if audio is None:
+                    audio = result[2]
+                tokens = getattr(result, "tokens", None) or []
+                chunks.append((np.asarray(audio, dtype=np.float32).reshape(-1), tokens))
+        chunk_audio: list[np.ndarray] = []
+        emphasis_offset = 0
+        aligned_count = 0
+        for samples, tokens in chunks:
+            windows = _token_emphasis_windows(tokens, p["emphasis_words"], len(samples) / SAMPLE_RATE)
+            aligned_count += len(windows)
+            if windows:
+                gain = _gain_shape(len(samples), SAMPLE_RATE, p["gain_db"], windows, p["emphasis_gain_db"])
+            else:
+                has_emphasis = any(word.casefold() in line.casefold() for word in p["emphasis_words"])
+                sentence_gain = p["gain_db"] + (p["emphasis_gain_db"] if has_emphasis else 0.0)
+                gain = _gain_shape(len(samples), SAMPLE_RATE, sentence_gain, [], 0.0)
+            chunk_audio.append(samples * gain)
+            emphasis_offset += len(samples)
+        sentence = np.concatenate(chunk_audio) if chunk_audio else np.empty(0, dtype=np.float32)
         if len(sentence) == 0:
             raise RuntimeError(f"TTS returned no speech for {line!r}")
         start = cursor
         end = start + len(sentence) / SAMPLE_RATE
         cues.append({"start": start, "end": end, "text": caption})
+        settings.append({
+            "line": index,
+            "role": p["role"],
+            "model_speed": p["speed"] if pocket_parts_dir is None else None,
+            "model_speed_supported": pocket_parts_dir is None,
+            "pause_after_seconds": p["pause_after_seconds"],
+            "gain_db": p["gain_db"],
+            "pitch_shift_semitones": 0.0,
+            "requested_pitch_shift_semitones": p["pitch_shift_semitones"],
+            "pitch_shift_applied": False,
+            "emphasis_words": p["emphasis_words"],
+            "emphasis_gain_db": p["emphasis_gain_db"],
+            "emphasis_alignment": "word_timing" if aligned_count else "sentence_role_only",
+            "aligned_emphasis_windows": aligned_count,
+        })
         all_audio.append(sentence)
         cursor = end
-        if index != len(lines) - 1:
-            all_audio.append(np.zeros(round(SILENCE_SECONDS * SAMPLE_RATE), dtype=np.float32))
-            cursor += SILENCE_SECONDS
-    return np.concatenate(all_audio), cues
+        if p["pause_after_seconds"] > 0 and index != len(lines) - 1:
+            pause = np.zeros(round(p["pause_after_seconds"] * SAMPLE_RATE), dtype=np.float32)
+            all_audio.append(pause)
+            cursor += len(pause) / SAMPLE_RATE
+    return np.concatenate(all_audio), cues, settings
 
 
 def write_srt(cues: list[dict[str, Any]], path: Path) -> None:
@@ -243,7 +345,7 @@ def write_ass(cues: list[dict[str, Any]], path: Path, language: str) -> dict[str
     return {"cue_count": len(cues), "max_lines_per_caption": max_lines, "font_size_px": CAPTION_SIZE}
 
 
-def voice_auditions(out_dir: Path, pipelines: dict[str, Any], pocket_audition_path: Path) -> dict[str, Any]:
+def voice_auditions(out_dir: Path, pipelines: dict[str, Any], voice_paths: dict[str, str], pocket_audition_path: Path, kokoro_revision: str) -> dict[str, Any]:
     tests = [
         ("ja", "jf_alpha", "皆さんは、琉球大学の学生をどれくらい知っていますか？"),
         ("ja", "jf_tebukuro", "皆さんは、琉球大学の学生をどれくらい知っていますか？"),
@@ -254,14 +356,15 @@ def voice_auditions(out_dir: Path, pipelines: dict[str, Any], pocket_audition_pa
         ("en", "am_fenrir", "How well do you know university students in Japan?"),
     ]
     report: dict[str, Any] = {
-        "model": "hexgrad/Kokoro-82M v1.0",
+        "model": "hexgrad/Kokoro-82M",
+        "revision": kokoro_revision,
         "model_license": "Apache-2.0",
         "official_model_card": "https://huggingface.co/hexgrad/Kokoro-82M",
         "voice_roster": "https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md",
         "samples": [],
     }
     for language, voice, text in tests:
-        audio, _ = synthesize_lines(pipelines[language], [text], voice, speed=1.05)
+        audio, _, _ = synthesize_lines(pipelines[language], [text], voice_paths[voice], speed=1.05)
         audio, metrics = normalize_voice(audio)
         path = out_dir / "voice-auditions" / f"{language}-{voice}.wav"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -288,6 +391,101 @@ def voice_auditions(out_dir: Path, pipelines: dict[str, Any], pocket_audition_pa
     return report
 
 
+def build_prosody_comparisons(out_dir: Path, items: list[dict[str, Any]], pipelines: dict[str, Any], voice_paths: dict[str, str], pocket_assets_dir: Path) -> dict[str, Any]:
+    root = out_dir / "voice-comparisons"
+    root.mkdir(parents=True, exist_ok=True)
+    report: dict[str, Any] = {"sample_seconds_max": 15, "voices": []}
+    candidate_speeds = {"en-female": [0.82, 0.85, 0.88, 0.90], "en-male": [0.85, 0.88, 0.90, 0.93]}
+    baseline_dir = ASSETS.parent / "v2-reference-audio"
+    for item in items:
+        campaign = item["id"]
+        folder = root / campaign
+        folder.mkdir(parents=True, exist_ok=True)
+        baseline_path = baseline_dir / f"{campaign}.wav"
+        baseline, baseline_rate = sf.read(baseline_path, dtype="float32")
+        if baseline_rate != SAMPLE_RATE:
+            raise RuntimeError(f"V2 reference audio sample rate mismatch: {baseline_path}")
+        baseline = baseline[:15 * SAMPLE_RATE]
+        baseline_out = folder / "A-v2-baseline.wav"
+        sf.write(baseline_out, baseline, SAMPLE_RATE, subtype="PCM_16")
+        sample_records = []
+
+        def record_sample(label: str, path: Path, samples: np.ndarray) -> None:
+            measured = analyze_audio(samples, SAMPLE_RATE, [{"start": 0.0, "end": len(samples) / SAMPLE_RATE}])
+            measured.pop("f0_hz", None)
+            measured.pop("rms_dbfs_50ms", None)
+            sample_records.append({"variant": label, "file": path.name, **measured})
+
+        record_sample("A-v2-baseline", baseline_out, baseline)
+        selected_speed = 1.0 if item.get("voice_engine") == "pocket-tts-ja-cc" else float(item["script"][0]["prosody"]["speed"])
+        trial_lines = []
+        for value in item["script"][:3]:
+            speech, caption = _line_text(value)
+            trial_lines.append({"speech": speech, "caption": caption, "prosody": {"role": "comparison", "speed": selected_speed, "pause_after_seconds": 0.45, "gain_db": 0.0, "pitch_shift_semitones": 0.0, "emphasis_words": [], "emphasis_gain_db": 0.0}})
+        audio, _, _ = synthesize_lines(
+            pipelines[item["language"]], trial_lines,
+            voice_paths[item["voice"]], speed=selected_speed,
+            pocket_parts_dir=pocket_assets_dir if item.get("voice_engine") == "pocket-tts-ja-cc" else None,
+            default_pause=0.45,
+        )
+        b_clip = audio[:15 * SAMPLE_RATE]
+        b_path = folder / "B-slower-and-pauses.wav"
+        sf.write(b_path, b_clip, SAMPLE_RATE, subtype="PCM_16")
+        record_sample("B-slower-and-pauses", b_path, b_clip)
+        expressive_lines = []
+        for variant_value in item["script"][:3]:
+            speech, caption = _line_text(variant_value)
+            cfg = dict(variant_value.get("prosody", {})) if isinstance(variant_value, dict) else {}
+            cfg["speed"] = selected_speed
+            cfg["pause_after_seconds"] = float(cfg.get("pause_after_seconds", 0.45))
+            cfg["pitch_shift_semitones"] = 0.0
+            expressive_lines.append({"speech": speech, "caption": caption, "prosody": cfg})
+        for label, boost in (("C1-role-prosody", 0.8), ("C2-stronger-emphasis", 1.6)):
+            selected_lines = []
+            for value in expressive_lines:
+                copied = dict(value)
+                props = dict(value["prosody"])
+                props["emphasis_gain_db"] = boost
+                copied["prosody"] = props
+                selected_lines.append(copied)
+            samples, _, _ = synthesize_lines(
+                pipelines[item["language"]], selected_lines,
+                voice_paths[item["voice"]], speed=selected_speed,
+                pocket_parts_dir=pocket_assets_dir if item.get("voice_engine") == "pocket-tts-ja-cc" else None,
+                default_pause=0.45,
+            )
+            c_clip = samples[:15 * SAMPLE_RATE]
+            c_path = folder / f"{label}.wav"
+            sf.write(c_path, c_clip, SAMPLE_RATE, subtype="PCM_16")
+            record_sample(label, c_path, c_clip)
+        tested_speeds = candidate_speeds.get(campaign, [])
+        candidate_results = []
+        for tested_speed in tested_speeds:
+            candidate_lines = []
+            for value in item["script"][:3]:
+                speech, caption = _line_text(value)
+                candidate_lines.append({"speech": speech, "caption": caption, "prosody": {"role": "speed-test", "speed": tested_speed, "pause_after_seconds": 0.45, "gain_db": 0.0, "pitch_shift_semitones": 0.0, "emphasis_words": [], "emphasis_gain_db": 0.0}})
+            generated, cues, _ = synthesize_lines(pipelines[item["language"]], candidate_lines, voice_paths[item["voice"]], speed=tested_speed, default_pause=0.45)
+            path = folder / f"speed-{tested_speed:.2f}.wav"
+            clip = generated[:15 * SAMPLE_RATE]
+            sf.write(path, clip, SAMPLE_RATE, subtype="PCM_16")
+            record_sample(path.stem, path, clip)
+            candidate_results.append({"speed": tested_speed, "file": path.name, "sample_duration_seconds": round(len(clip) / SAMPLE_RATE, 3), "speech_end_seconds": round(cues[-1]["end"], 3)})
+        report["voices"].append({
+            "campaign": campaign,
+            "baseline_v2_reference": str(baseline_path.relative_to(ROOT)),
+            "baseline_file": "A-v2-baseline.wav",
+            "B": "B-slower-and-pauses.wav",
+            "C1": "C1-role-prosody.wav",
+            "C2": "C2-stronger-emphasis.wav",
+            "selected_speed": selected_speed,
+            "speed_candidates": candidate_results,
+            "sample_audio_metrics": sample_records,
+        })
+    (root / "comparison-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    return report
+
+
 def verify_video_qr(path: Path, expected_url: str) -> dict[str, Any]:
     capture = cv2.VideoCapture(str(path))
     if not capture.isOpened():
@@ -297,6 +495,7 @@ def verify_video_qr(path: Path, expected_url: str) -> dict[str, Any]:
     duration = count / fps
     detector = cv2.QRCodeDetector()
     decoded = ""
+    phone_decoded = ""
     frame_time = 0.0
     for offset in (1.5, 2.0, 2.5, 3.0):
         frame_time = max(0.0, duration - offset)
@@ -304,12 +503,23 @@ def verify_video_qr(path: Path, expected_url: str) -> dict[str, Any]:
         ok, frame = capture.read()
         if ok:
             decoded, _, _ = detector.detectAndDecode(frame)
-            if decoded:
+            phone_frame = cv2.resize(frame, (360, 640), interpolation=cv2.INTER_AREA)
+            phone_decoded, _, _ = detector.detectAndDecode(phone_frame)
+            if decoded == expected_url and phone_decoded == expected_url:
                 break
     capture.release()
     if decoded != expected_url:
         raise RuntimeError(f"Finished MP4 QR mismatch for {path.name}: {decoded!r}")
-    return {"campaign": path.stem, "decoded_url": decoded, "verified_from_finished_mp4": True, "frame_time_seconds": round(frame_time, 3)}
+    if phone_decoded != expected_url:
+        raise RuntimeError(f"Finished MP4 QR was not readable at 360x640 for {path.name}: {phone_decoded!r}")
+    return {
+        "campaign": path.stem,
+        "decoded_url": decoded,
+        "verified_from_finished_mp4": True,
+        "smartphone_resolution": "360x640",
+        "smartphone_decoded_url": phone_decoded,
+        "frame_time_seconds": round(frame_time, 3),
+    }
 
 
 def make_review_contact_sheet(out_dir: Path, campaigns: list[dict[str, Any]]) -> Path:
@@ -383,10 +593,16 @@ def render_video(out_dir: Path, item: dict[str, Any], audio_path: Path, ass_path
             raise FileNotFoundError(image)
     disclosure, qr_overlay, end_card, hook = overlays
     scene_images = [frames[0], frames[1], frames[2], frames[0], frames[1], frames[2], end_card]
-    main_duration = max(sum(SCENE_SECONDS), math.ceil(speech_duration + 0.25))
+    main_frames = math.ceil((speech_duration + QR_LEAD_SECONDS) * FPS)
+    main_duration = main_frames / FPS
     total_duration = main_duration + END_SECONDS
-    scene_durations = SCENE_SECONDS.copy()
-    scene_durations[-1] += main_duration - sum(SCENE_SECONDS)
+    weights = np.asarray(SCENE_SECONDS, dtype=np.float64) / sum(SCENE_SECONDS)
+    exact_frames = weights * main_frames
+    frame_counts = np.floor(exact_frames).astype(int)
+    remainder = main_frames - int(frame_counts.sum())
+    for index in np.argsort(exact_frames - frame_counts)[::-1][:remainder]:
+        frame_counts[index] += 1
+    scene_durations = (frame_counts / FPS).tolist()
     scene_durations.append(END_SECONDS)
     cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
     for image, seconds in zip(scene_images, scene_durations):
@@ -446,10 +662,17 @@ def probe_video(path: Path) -> dict[str, Any]:
         raise RuntimeError(f"Missing AAC audio stream: {path.name}")
     if video.get("r_frame_rate") != "30/1":
         raise RuntimeError(f"Expected 30 fps: {path.name} has {video.get('r_frame_rate')}")
-    if not 55 <= duration <= 65:
-        raise RuntimeError(f"Duration outside target: {path.name} {duration}")
+    if not 35 <= duration <= 65:
+        raise RuntimeError(f"Duration outside natural short-form bounds: {path.name} {duration}")
     if path.stat().st_size < 100_000:
         raise RuntimeError(f"Suspiciously small output: {path.name}")
+    loudness_raw = subprocess.check_output([
+        "ffmpeg", "-hide_banner", "-nostats", "-i", str(path),
+        "-af", "loudnorm=I=-16:LRA=11:TP=-1.5:print_format=json",
+        "-f", "null", "-",
+    ], stderr=subprocess.STDOUT, text=True)
+    matches = re.findall(r"\{\s*\"input_i\".*?\}", loudness_raw, re.DOTALL)
+    loudness = json.loads(matches[-1]) if matches else {}
     return {
         "file": path.name,
         "bytes": path.stat().st_size,
@@ -461,52 +684,219 @@ def probe_video(path: Path) -> dict[str, Any]:
         "audio_codec": audio["codec_name"],
         "audio_sample_rate": audio.get("sample_rate"),
         "audio_channels": audio.get("channels"),
+        "final_mp4_loudness": {
+            "integrated_lufs": float(loudness["input_i"]) if loudness.get("input_i") not in (None, "-inf") else None,
+            "true_peak_dbtp": float(loudness["input_tp"]) if loudness.get("input_tp") not in (None, "-inf") else None,
+            "target_i_lufs": -16.0,
+            "target_tp_dbtp": -1.5,
+        },
         "frame_rate": video.get("r_frame_rate"),
     }
 
 
+def analyze_audio(audio: np.ndarray, sample_rate: int, cues: list[dict[str, Any]]) -> dict[str, Any]:
+    import parselmouth
+    import pyloudnorm as pyln
+    from scipy.signal import resample_poly
+
+    samples = np.asarray(audio, dtype=np.float32).reshape(-1)
+    sound = parselmouth.Sound(samples, sampling_frequency=sample_rate)
+    pitch = sound.to_pitch(time_step=0.01, pitch_floor=65, pitch_ceiling=500)
+    f0 = pitch.selected_array['frequency']
+    times = pitch.xs()
+    voiced = np.isfinite(f0) & (f0 > 0)
+    f0_values = f0[voiced]
+    meter = pyln.Meter(sample_rate)
+    lufs = float(meter.integrated_loudness(samples))
+    oversampled = resample_poly(samples, 4, 1)
+    true_peak = float(np.max(np.abs(oversampled)))
+    frame = max(1, round(sample_rate * 0.05))
+    blocks = samples[:len(samples) // frame * frame].reshape(-1, frame)
+    rms = np.sqrt(np.mean(blocks * blocks, axis=1)) if len(blocks) else np.array([], dtype=np.float32)
+    rms_db = 20 * np.log10(np.maximum(rms, 1e-7))
+    pcm16 = np.clip(np.round(samples * 32767), -32768, 32767).astype(np.int16)
+    clip_count = int(np.count_nonzero(np.abs(pcm16.astype(np.int32)) >= 32767))
+    silence_mask = np.ones(len(samples), dtype=bool)
+    for cue in cues:
+        left = max(0, min(len(samples), round(float(cue["start"]) * sample_rate)))
+        right = max(left, min(len(samples), round(float(cue["end"]) * sample_rate)))
+        silence_mask[left:right] = False
+    gaps = samples[silence_mask]
+    gap_rms = float(np.sqrt(np.mean(gaps * gaps))) if len(gaps) else 0.0
+    gap_peak = float(np.max(np.abs(gaps))) if len(gaps) else 0.0
+    if len(f0_values):
+        p10, median, p90 = np.percentile(f0_values, [10, 50, 90]).tolist()
+        semitone_span = 12 * math.log2(max(p90, 1e-6) / max(p10, 1e-6))
+    else:
+        p10 = median = p90 = semitone_span = None
+    return {
+        "duration_seconds": round(len(samples) / sample_rate, 3),
+        "sample_rate_hz": sample_rate,
+        "lufs_integrated": round(lufs, 2),
+        "true_peak_dbtp_4x": round(20 * math.log10(max(true_peak, 1e-9)), 2),
+        "pcm16_clipped_sample_count": clip_count,
+        "interphrase_silence_rms_dbfs": round(20 * math.log10(max(gap_rms, 1e-9)), 2),
+        "interphrase_silence_peak_dbfs": round(20 * math.log10(max(gap_peak, 1e-9)), 2),
+        "f0_hz": [{"time_seconds": round(float(t), 3), "hz": round(float(v), 2) if keep else None} for t, v, keep in zip(times, f0, voiced)],
+        "f0_median_hz": round(float(median), 2) if median is not None else None,
+        "f0_p10_hz": round(float(p10), 2) if p10 is not None else None,
+        "f0_p90_hz": round(float(p90), 2) if p90 is not None else None,
+        "f0_p10_p90_semitone_span": round(float(semitone_span), 2) if semitone_span is not None else None,
+        "rms_dbfs_50ms": [{"time_seconds": round(index * 0.05, 3), "dbfs": round(float(value), 2)} for index, value in enumerate(rms_db)],
+        "silence_frame_count_below_minus_50_dbfs": int(np.count_nonzero(rms_db < -50)),
+        "silence_duration_below_minus_50_dbfs_seconds": round(float(np.count_nonzero(rms_db < -50) * 0.05), 3),
+    }
+
+
+def write_audio_graphs(out_dir: Path, videos: list[dict[str, Any]]) -> dict[str, str]:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    analysis = out_dir / "audio-analysis"
+    analysis.mkdir(parents=True, exist_ok=True)
+    f0_path = analysis / "f0-comparison.png"
+    rms_path = analysis / "rms-energy-comparison.png"
+    fig, axes = plt.subplots(4, 1, figsize=(14, 12), sharex=False)
+    for axis, video in zip(axes, videos):
+        series = video["audio_analysis"]["f0_hz"]
+        axis.plot([p["time_seconds"] for p in series], [p["hz"] if p["hz"] is not None else np.nan for p in series], linewidth=0.8)
+        axis.set_title(video["campaign"])
+        axis.set_ylabel("F0 (Hz)")
+        axis.grid(True, alpha=0.25)
+    axes[-1].set_xlabel("Time (s)")
+    fig.suptitle("Version 2.1 fundamental frequency by voice")
+    fig.tight_layout()
+    fig.savefig(f0_path, dpi=150)
+    plt.close(fig)
+
+    fig, axes = plt.subplots(4, 1, figsize=(14, 12), sharex=False)
+    for axis, video in zip(axes, videos):
+        series = video["audio_analysis"]["rms_dbfs_50ms"]
+        axis.plot([p["time_seconds"] for p in series], [p["dbfs"] for p in series], linewidth=0.8)
+        axis.set_title(video["campaign"])
+        axis.set_ylabel("RMS (dBFS)")
+        axis.grid(True, alpha=0.25)
+    axes[-1].set_xlabel("Time (s)")
+    fig.suptitle("Version 2.1 50 ms RMS energy by voice")
+    fig.tight_layout()
+    fig.savefig(rms_path, dpi=150)
+    plt.close(fig)
+    return {"f0": str(f0_path.relative_to(out_dir)), "rms_energy": str(rms_path.relative_to(out_dir))}
+
+
 def verify_urls(base: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     results = []
+    retrieved_at = dt.datetime.now(dt.timezone.utc).isoformat()
     for item in items:
         url = f"{base}?lang={item['language']}&campaign={item['id']}"
         request = urllib.request.Request(url, headers={"User-Agent": "survey-video-build/1.0"})
-        with urllib.request.urlopen(request, timeout=20) as response:
-            body = response.read(256_000).decode("utf-8", errors="replace")
-            if response.status != 200:
-                raise RuntimeError(f"Survey URL returned HTTP {response.status}")
-            if "campaign" not in body.lower() and "survey" not in body.lower():
-                raise RuntimeError(f"Survey URL did not serve the expected page: {url}")
-        results.append({"campaign": item["id"], "url": url, "http_status": 200, "intake": "closed"})
+        record: dict[str, Any] = {
+            "campaign": item["id"], "url": url, "http_status": None,
+            "intake": "UNKNOWN", "environment": None,
+            "operator_configured": None, "contact_configured": None,
+            "retention_configured": None, "status_retrieved_at": retrieved_at,
+        }
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                body = response.read(256_000).decode("utf-8", errors="replace")
+                record["http_status"] = response.status
+            match = re.search(
+                r'<script[^>]+id=["\']survey-config["\'][^>]*>(.*?)</script>',
+                body, re.IGNORECASE | re.DOTALL,
+            )
+            if not match:
+                results.append(record)
+                continue
+            public_config = json.loads(html.unescape(match.group(1)))
+            enabled = public_config.get("enabled")
+            record.update({
+                "intake": "OPEN" if enabled is True else "CLOSED" if enabled is False else "UNKNOWN",
+                "environment": public_config.get("environment"),
+                "operator_configured": bool(str(public_config.get("operator", "")).strip()),
+                "contact_configured": bool(str(public_config.get("contact", "")).strip()),
+                "retention_configured": bool(str(public_config.get("retentionDays", "")).strip()),
+            })
+        except Exception as exc:
+            record["status_error"] = type(exc).__name__
+        results.append(record)
     return results
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--out", type=Path, default=ROOT / "output" / "survey-campaign-v2")
-    parser.add_argument("--config", type=Path, default=ROOT / "campaign" / "survey_ads_v2.json")
-    parser.add_argument("--pocket-assets-dir", type=Path, default=ROOT / "output" / "survey-campaign-v2" / "pocket-tts-ja")
+    parser.add_argument("--out", type=Path, default=ROOT / "output" / "survey-campaign-v2.1")
+    parser.add_argument("--config", type=Path, default=ROOT / "campaign" / "survey_ads_v2_1.json")
+    parser.add_argument("--pocket-assets-dir", type=Path, default=ROOT / "output" / "survey-campaign-v2.1" / "pocket-tts-ja")
     args = parser.parse_args()
     out_dir = args.out.resolve()
+    if out_dir.exists() and any(out_dir.iterdir()):
+        raise RuntimeError(f"Refusing to overwrite an existing versioned output directory: {out_dir}")
     out_dir.mkdir(parents=True, exist_ok=True)
     shutil.copytree(ASSETS, out_dir / "presenters", dirs_exist_ok=True)
     shutil.copy2(ASSETS.parent / "licenses.md", out_dir / "licenses.md")
     config_path = args.config.resolve()
     shutil.copy2(config_path, out_dir / "survey_ads.json")
+    repro_dir = out_dir / "reproduction-source"
+    repro_dir.mkdir(parents=True, exist_ok=True)
+    for source in (
+        ROOT / "scripts" / "generate_survey_ads.py",
+        ROOT / "scripts" / "generate_pocket_jp_voice.py",
+        ROOT / "scripts" / "archive_survey_campaign_versions.py",
+        ROOT / "campaign" / "survey_ads_v2_1.json",
+        ROOT / "requirements-video.txt",
+        ROOT / "requirements-pocket-tts.txt",
+        ROOT / ".github" / "workflows" / "build-survey-campaign-videos.yml",
+        ROOT / "assets" / "survey-campaign" / "licenses.md",
+    ):
+        shutil.copy2(source, repro_dir / source.name)
+    reference_dir = repro_dir / "v2-reference-audio"
+    shutil.copytree(ASSETS.parent / "v2-reference-audio", reference_dir, dirs_exist_ok=True)
     data = json.loads(config_path.read_text(encoding="utf-8-sig"))
     campaigns = data["campaigns"]
 
-    from kokoro import KPipeline
+    from huggingface_hub import snapshot_download
+    from kokoro import KModel, KPipeline
 
-    pipelines = {"ja": KPipeline(lang_code="j"), "en": KPipeline(lang_code="a")}
+    model_specs = data["models"]
+    kokoro_spec = model_specs["kokoro"]
+    kokoro_dir = Path(snapshot_download(
+        repo_id=kokoro_spec["repo_id"],
+        revision=kokoro_spec["revision"],
+        allow_patterns=["config.json", "kokoro-v1_0.pth", "voices/*.pt"],
+    ))
+    kokoro_model = KModel(
+        repo_id=kokoro_spec["repo_id"],
+        config=str(kokoro_dir / "config.json"),
+        model=str(kokoro_dir / "kokoro-v1_0.pth"),
+    ).eval()
+    pipelines = {"ja": KPipeline(lang_code="j", repo_id=kokoro_spec["repo_id"], model=kokoro_model),
+                 "en": KPipeline(lang_code="a", repo_id=kokoro_spec["repo_id"], model=kokoro_model)}
+    voice_names = {item["voice"] for item in campaigns}
+    voice_names.update({"jf_tebukuro", "jm_kumo", "jf_alpha", "af_bella", "af_nicole", "am_michael", "am_fenrir"})
+    voice_paths = {name: str(kokoro_dir / "voices" / f"{name}.pt") for name in voice_names}
+    for voice_name, voice_path in voice_paths.items():
+        if not Path(voice_path).is_file():
+            raise FileNotFoundError(f"Pinned Kokoro voice file missing for {voice_name}: {voice_path}")
     pocket_assets_dir = args.pocket_assets_dir.resolve()
     pocket_audition_path = pocket_assets_dir / "audition.wav"
-    if not (pocket_assets_dir / "lines" / "00.wav").is_file() or not pocket_audition_path.is_file():
+    pocket_manifest_path = pocket_assets_dir / "manifest.json"
+    if not (pocket_assets_dir / "lines" / "00.wav").is_file() or not pocket_audition_path.is_file() or not pocket_manifest_path.is_file():
         raise FileNotFoundError(f"Pocket TTS outputs are missing from {pocket_assets_dir}")
-    voice_report = voice_auditions(out_dir, pipelines, pocket_audition_path)
+    pocket_manifest = json.loads(pocket_manifest_path.read_text(encoding="utf-8"))
+    voice_report = voice_auditions(out_dir, pipelines, voice_paths, pocket_audition_path, kokoro_spec["revision"])
+    comparison_report = build_prosody_comparisons(out_dir, campaigns, pipelines, voice_paths, pocket_assets_dir)
     result: dict[str, Any] = {
+        "version": "2.1",
         "status": "rendered",
-        "model": voice_report["model"],
-        "model_license": voice_report["model_license"],
+        "models": {
+            "kokoro": {key: kokoro_spec.get(key) for key in ("repo_id", "revision", "package", "license")},
+            "pocket_tts": {key: model_specs["pocket_tts"].get(key) for key in ("repo_id", "revision", "package", "license")},
+        },
+        "prosody_comparisons": comparison_report,
+        "pocket_tts_pcm_checks": pocket_manifest.get("pcm_conversion_checks", {}),
+        "pocket_tts_pronunciation_inputs": [line["text"] for line in pocket_manifest.get("lines", [])],
+        "qr_lead_seconds_target": QR_LEAD_SECONDS,
         "subtitle_font_size_px": CAPTION_SIZE,
         "opening_hook_visible_seconds": 3,
         "videos": [],
@@ -518,13 +908,18 @@ def main() -> None:
 
     for item in campaigns:
         use_pocket = item.get("voice_engine") == "pocket-tts-ja-cc"
-        audio, cues = synthesize_lines(
-            pipelines[item["language"]], item["script"], item["voice"], speed=1.06,
+        audio, cues, speech_settings = synthesize_lines(
+            pipelines[item["language"]], item["script"], voice_paths[item["voice"]], speed=1.06,
             pocket_parts_dir=pocket_assets_dir if use_pocket else None,
         )
         audio, audio_metrics = normalize_voice(audio)
         audio_path = out_dir / f"{item['id']}.wav"
         sf.write(audio_path, audio, SAMPLE_RATE, subtype="PCM_16")
+        pcm_i16, pcm_rate = sf.read(audio_path, dtype="int16")
+        pcm_clipped = int(np.count_nonzero(np.abs(pcm_i16.astype(np.int32)) >= 32767))
+        if pcm_rate != SAMPLE_RATE or pcm_clipped:
+            raise RuntimeError(f"PCM16 verification failed for {item['id']}: clipped={pcm_clipped}, rate={pcm_rate}")
+        audio_analysis = analyze_audio(audio, SAMPLE_RATE, cues)
         srt_path = out_dir / f"{item['id']}.srt"
         write_srt(cues, srt_path)
         ass_path = out_dir / f"{item['id']}.ass"
@@ -534,8 +929,20 @@ def main() -> None:
         speech_duration = len(audio) / SAMPLE_RATE
         video, expected_duration = render_video(out_dir, item, audio_path, ass_path, overlays, speech_duration)
         video_report = probe_video(video)
-        if speech_duration > expected_duration - END_SECONDS:
+        speech_end = float(cues[-1]["end"])
+        speech_only_seconds = sum(max(0.0, float(cue["end"]) - float(cue["start"])) for cue in cues)
+        spoken_text = " ".join(_line_text(line)[0] for line in item["script"])
+        speech_rate = (
+            {"metric": "words_per_minute", "value": round(len(re.findall(r"\b[\w'-]+\b", spoken_text)) / max(speech_only_seconds, 1e-6) * 60, 1)}
+            if item["language"] == "en" else
+            {"metric": "characters_per_minute", "value": round(len(re.sub(r"\s", "", spoken_text)) / max(speech_only_seconds, 1e-6) * 60, 1)}
+        )
+        qr_start = expected_duration - END_SECONDS
+        if speech_end > qr_start:
             raise RuntimeError(f"Speech is truncated by the end card: {item['id']}")
+        qr_lead_actual = qr_start - speech_end
+        if not 0.5 <= qr_lead_actual <= 1.5:
+            raise RuntimeError(f"Unexpected audio-to-QR gap for {item['id']}: {qr_lead_actual:.3f}s")
         result["qr_checks"].append(verify_video_qr(video, url))
         result["videos"].append({
             "campaign": item["id"],
@@ -544,28 +951,47 @@ def main() -> None:
             "survey_url": url,
             "profile_url": f"{data['survey_base']}?lang={item['language']}&campaign={data['profile_campaigns'][item['language']]}",
             "voice": "Pocket TTS synthetic male_01" if use_pocket else item["voice"],
+            "model": {
+                "repo_id": model_specs["pocket_tts"]["repo_id"] if use_pocket else kokoro_spec["repo_id"],
+                "revision": model_specs["pocket_tts"]["revision"] if use_pocket else kokoro_spec["revision"],
+                "package": model_specs["pocket_tts"]["package"] if use_pocket else kokoro_spec["package"],
+                "license": model_specs["pocket_tts"]["license"] if use_pocket else kokoro_spec["license"],
+                "voice_id": "synthetic male_01" if use_pocket else item["voice"],
+            },
             "script_subtitles": str(srt_path.relative_to(out_dir)),
             "burned_subtitle_track": str(ass_path.relative_to(out_dir)),
             "caption_layout": caption_layout,
             "audio": str(audio_path.relative_to(out_dir)),
             "audio_metrics": audio_metrics,
-            "speech_duration_seconds": round(len(audio) / SAMPLE_RATE, 3),
-            "speech_fits_before_end_card": speech_duration <= expected_duration - END_SECONDS,
+            "audio_analysis": audio_analysis,
+            "speech_settings": speech_settings,
+            "speech_end_seconds": round(speech_end, 3),
+            "speech_duration_seconds": round(speech_only_seconds, 3),
+            "speech_rate": speech_rate,
+            "audio_to_qr_gap_seconds": round(qr_lead_actual, 3),
+            "speech_fits_before_end_card": speech_end <= qr_start,
             "end_card_duration_seconds": END_SECONDS,
-            "qr_visible_from_seconds": round(expected_duration - END_SECONDS, 3),
+            "qr_visible_from_seconds": round(qr_start, 3),
             **video_report,
         })
         print(f"Rendered {item['id']}: {video_report['duration_seconds']}s, {video_report['bytes']} bytes")
 
     result["survey_urls"] = verify_urls(data["survey_base"], campaigns)
+    intake_states = {entry["intake"] for entry in result["survey_urls"]}
+    result["survey_intake"] = next(iter(intake_states)) if len(intake_states) == 1 else "MIXED/UNKNOWN"
+    status_by_campaign = {entry["campaign"]: entry for entry in result["survey_urls"]}
+    for video in result["videos"]:
+        video["survey_status"] = status_by_campaign.get(video["campaign"], {"intake": "UNKNOWN", "http_status": None})
+    result["public_posting_allowed"] = False
     result["bgm_comparison"] = write_bgm_comparison(out_dir, out_dir / "jp-male.wav")
+    result["audio_graphs"] = write_audio_graphs(out_dir, result["videos"])
     result["visual_review_contact_sheet"] = make_review_contact_sheet(out_dir, campaigns).name
     (out_dir / "quality-report.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    state_summary = ", ".join(f"{entry['campaign']}={entry['intake']} (HTTP {entry['http_status']})" for entry in result["survey_urls"])
     posts = [
         "# Survey campaign post copy", "",
-        "The survey is currently closed. Do not publish or collect live responses until the launch gates are cleared.", "",
-        "## Required voice attribution for jp-male", "",
-        "Japanese Pocket TTS by takuma104, based on Kyutai Pocket TTS; model weights CC BY 4.0. Voice prompt male_01 was synthesized with Irodori-TTS-v4.1-Small and is fictional. Model: https://huggingface.co/takuma104/pocket-tts-ja-cc. License: https://creativecommons.org/licenses/by/4.0/.", "",
+        f"Live intake status at build time: {state_summary}",
+        "Do not publish until production intake is OPEN and the SNS accounts are verified.", "",
     ]
     for video in result["videos"]:
         posts.extend([
@@ -583,9 +1009,11 @@ def main() -> None:
         ])
     (out_dir / "post-copy.md").write_text("\n".join(posts), encoding="utf-8")
     lines = [
-        "# Survey campaign build",
+        "# Survey campaign Version 2.1 build",
         "",
-        "All presenters are fictional AI-generated adults. No posting was performed. Survey endpoints were checked and remain closed.",
+        "All presenters are fictional AI-generated adults. No posting was performed.",
+        f"Live intake state at build time: {result['survey_intake']}.",
+        f"Status checks: {state_summary}",
         "",
         "## Output",
     ]
@@ -599,13 +1027,14 @@ def main() -> None:
         "",
         "Listen to voice-auditions/*.wav and compare jm_kumo with the Pocket TTS synthetic male_01 sample. V2 uses Pocket TTS for jp-male; the script spells Ryukyu University phonetically in speech while keeping kanji in captions.",
         "",
-        "## TTS license",
+        "## Model revisions and audio processing",
         "",
-        "Kokoro-82M model card declares Apache-2.0 and describes its training audio as permissive or non-copyrighted. Japanese male V2 uses takuma104/pocket-tts-ja-cc under CC BY 4.0; the weights are trained on CC BY data and include an Irodori-TTS synthesized fictional male prompt. Required model/author attribution and source links are included in post-copy.md and licenses.md.",
+        f"Kokoro revision: {kokoro_spec['revision']}. Pocket TTS revision: {model_specs['pocket_tts']['revision']}.",
+        "The standard Kokoro speed control changes predicted duration. F0 and energy are generated internally; KPipeline does not expose direct controls for them. No pitch-shift post-processing was applied. Prosody differences use supported per-line speed, varied pauses, and a smooth gain envelope; comparison WAVs are provided.",
         "",
         "## Regenerate",
         "",
-        "On Ubuntu with FFmpeg and Noto CJK fonts, install requirements-video.txt. Generate the Pocket TTS files in an isolated Python environment with requirements-pocket-tts.txt and scripts/generate_pocket_jp_voice.py, then run scripts/generate_survey_ads.py --config campaign/survey_ads_v2.json --out output/survey-campaign-v2 --pocket-assets-dir output/survey-campaign-v2/pocket-tts-ja.",
+        "On Ubuntu with FFmpeg and Noto CJK fonts, install requirements-video.txt. Generate the Pocket TTS files in an isolated Python environment with requirements-pocket-tts.txt and scripts/generate_pocket_jp_voice.py, then run scripts/generate_survey_ads.py --config campaign/survey_ads_v2_1.json --out output/survey-campaign-v2.1 --pocket-assets-dir output/survey-campaign-v2.1/pocket-tts-ja.",
     ]
     (out_dir / "README.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 

@@ -2,13 +2,17 @@ name: Build bilingual survey campaign videos
 
 on:
   push:
-    branches: ["codex/market-survey-ads-phase2"]
+    branches: ["codex/market-survey-ads-v2-1"]
     paths:
       - "assets/survey-campaign/**"
       - "campaign/survey_ads.json"
       - "campaign/survey_ads_v2.json"
+      - "campaign/survey_ads_v2_1.json"
       - "scripts/generate_survey_ads.py"
       - "scripts/generate_pocket_jp_voice.py"
+      - "scripts/archive_survey_campaign_versions.py"
+      - "assets/survey-campaign/v2-reference-audio/**"
+      - "assets/survey-campaign/licenses.md"
       - "requirements-video.txt"
       - "requirements-pocket-tts.txt"
       - ".github/workflows/build-survey-campaign-videos.yml"
@@ -46,16 +50,16 @@ jobs:
           HF_HUB_DISABLE_TELEMETRY: "1"
         run: |
           set -euo pipefail
-          mkdir -p output/survey-campaign-v2
-          /tmp/pocket-tts-env/bin/python scripts/generate_pocket_jp_voice.py --config campaign/survey_ads_v2.json --out output/survey-campaign-v2/pocket-tts-ja 2>&1 | tee output/survey-campaign-v2/pocket-tts.log
-          python scripts/generate_survey_ads.py --config campaign/survey_ads_v2.json --out output/survey-campaign-v2 --pocket-assets-dir output/survey-campaign-v2/pocket-tts-ja 2>&1 | tee output/survey-campaign-v2/build.log
+          mkdir -p output/survey-campaign-v2.1
+          /tmp/pocket-tts-env/bin/python scripts/generate_pocket_jp_voice.py --config campaign/survey_ads_v2_1.json --out output/survey-campaign-v2.1/pocket-tts-ja 2>&1 | tee output/survey-campaign-v2.1/pocket-tts.log
+          python scripts/generate_survey_ads.py --config campaign/survey_ads_v2_1.json --out output/survey-campaign-v2.1 --pocket-assets-dir output/survey-campaign-v2.1/pocket-tts-ja 2>&1 | tee output/survey-campaign-v2.1/build.log
           for variant in jp-female jp-male en-female en-male; do
-            test -s "output/survey-campaign-v2/${variant}.mp4"
+            test -s "output/survey-campaign-v2.1/${variant}.mp4"
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: survey-campaign-v2-video-deliverables
-          path: output/survey-campaign-v2/
+          name: survey-campaign-v2.1-video-deliverables
+          path: output/survey-campaign-v2.1/
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 90
 

@@ -1,0 +1,683 @@
+{
+  "survey_base": "https://question-for-market-production.lingering-salad-74bc.workers.dev/",
+  "profile_campaigns": {
+    "ja": "direct",
+    "en": "direct"
+  },
+  "campaigns": [
+    {
+      "id": "jp-female",
+      "language": "ja",
+      "gender": "female",
+      "voice": "jf_alpha",
+      "title": "企業と学生の新しい接点を考える｜琉球大学の学生との交流ニーズ調査",
+      "description": "学生の視点を、企業の次の可能性につなげるには？沖縄で学ぶ学生との交流について、企業・事業者のみなさまのご意見を募集する需要調査です。プロフィールのリンクや動画内のQRコードからご参加ください。\n\nこれは独立した事業構想の調査です。琉球大学の公認事業ではなく、サービスの実施を約束するものでもありません。出演者はAIで生成した架空の成人です。\n\n#沖縄 #学生交流 #企業マーケティング #市場調査",
+      "script": [
+        {
+          "speech": "皆さんは、琉球大学の学生をどれくらい知っていますか？",
+          "caption": "皆さんは、琉球大学の学生をどれくらい知っていますか？",
+          "prosody": {
+            "role": "hook",
+            "speed": 1.06,
+            "pause_after_seconds": 0.35,
+            "gain_db": 0.4,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "琉球大学の学生"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "ここ沖縄で学ぶ学生たちには、さまざまな考え方や新しい視点があります。",
+          "caption": "ここ沖縄で学ぶ学生たちには、さまざまな考え方や新しい視点があります。",
+          "prosody": {
+            "role": "introduction",
+            "speed": 1.06,
+            "pause_after_seconds": 0.45,
+            "gain_db": 0.1,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "新しい視点"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "そんな学生の声を、御社のこれからの事業に活かしてみませんか？",
+          "caption": "そんな学生の声を、御社のこれからの事業に活かしてみませんか？",
+          "prosody": {
+            "role": "benefit",
+            "speed": 1.06,
+            "pause_after_seconds": 0.45,
+            "gain_db": 0.8,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "学生の声",
+              "御社のこれからの事業"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "例えば、商品やサービスへの意見を聞き、イベントで学生と交流する方法です。",
+          "caption": "例えば、商品やサービスへの意見を聞き、イベントで学生と交流する方法です。",
+          "prosody": {
+            "role": "example",
+            "speed": 1.06,
+            "pause_after_seconds": 0.4,
+            "gain_db": 0.2,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "商品やサービス",
+              "学生と交流"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "直接話すことから、新しいアイデアが生まれるかもしれません。",
+          "caption": "直接話すことから、新しいアイデアが生まれるかもしれません。",
+          "prosody": {
+            "role": "example",
+            "speed": 1.06,
+            "pause_after_seconds": 0.35,
+            "gain_db": 0.2,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "新しいアイデア"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "企業と学生がつながる方法は、一つではありません。",
+          "caption": "企業と学生がつながる方法は、一つではありません。",
+          "prosody": {
+            "role": "benefit",
+            "speed": 1.06,
+            "pause_after_seconds": 0.4,
+            "gain_db": 0.4,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "企業と学生"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "両方に価値のある、新しい交流の形を考えています。",
+          "caption": "両方に価値のある、新しい交流の形を考えています。",
+          "prosody": {
+            "role": "benefit",
+            "speed": 1.06,
+            "pause_after_seconds": 0.45,
+            "gain_db": 0.6,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "価値のある",
+              "交流"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "御社なら、学生とどのような取り組みをしてみたいですか？",
+          "caption": "御社なら、学生とどのような取り組みをしてみたいですか？",
+          "prosody": {
+            "role": "question",
+            "speed": 1.06,
+            "pause_after_seconds": 0.5,
+            "gain_db": 0.4,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "どのような取り組み"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "プロフィールのリンクや画面のQRコードから、ぜひご意見をお寄せください。",
+          "caption": "プロフィールのリンクや画面のQRコードから、ぜひご意見をお寄せください。",
+          "prosody": {
+            "role": "call_to_action",
+            "speed": 1.06,
+            "pause_after_seconds": 0.45,
+            "gain_db": 0.5,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "アンケート",
+              "QRコード"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "学生の声を、企業の次の可能性へ。",
+          "caption": "学生の声を、企業の次の可能性へ。",
+          "prosody": {
+            "role": "closing",
+            "speed": 1.06,
+            "pause_after_seconds": 0.0,
+            "gain_db": 0.2,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "企業の次の可能性"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        }
+      ]
+    },
+    {
+      "id": "jp-male",
+      "language": "ja",
+      "gender": "male",
+      "voice": "jm_kumo",
+      "title": "企業と学生の新しい接点を考える｜琉球大学の学生との交流ニーズ調査",
+      "description": "学生の視点を、企業の次の可能性につなげるには？沖縄で学ぶ学生との交流について、企業・事業者のみなさまのご意見を募集する需要調査です。プロフィールのリンクや動画内のQRコードからご参加ください。\n\nこれは独立した事業構想の調査です。琉球大学の公認事業ではなく、サービスの実施を約束するものでもありません。出演者はAIで生成した架空の成人です。\n\n音声クレジット: Japanese Pocket TTS by takuma104, based on Kyutai Pocket TTS (CC BY 4.0). Synthetic male_01 voice prompt generated with Irodori-TTS-v4.1-Small. Model: https://huggingface.co/takuma104/pocket-tts-ja-cc ; Kyutai source: https://github.com/kyutai-labs/pocket-tts ; License: https://creativecommons.org/licenses/by/4.0/.\n\n#沖縄 #学生交流 #企業マーケティング #市場調査",
+      "script": [
+        {
+          "speech": "皆さんは、りゅうきゅう大学の学生をどれくらい知っていますか？",
+          "caption": "皆さんは、琉球大学の学生をどれくらい知っていますか？",
+          "prosody": {
+            "role": "hook",
+            "speed": 1.0,
+            "pause_after_seconds": 0.35,
+            "gain_db": 0.4,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "琉球大学の学生"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "ここ沖縄で学ぶ学生たちには、さまざまな考え方や新しい視点があります。",
+          "caption": "ここ沖縄で学ぶ学生たちには、さまざまな考え方や新しい視点があります。",
+          "prosody": {
+            "role": "introduction",
+            "speed": 1.0,
+            "pause_after_seconds": 0.45,
+            "gain_db": 0.1,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "新しい視点"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "そんな学生の声を、御社のこれからの事業に活かしてみませんか？",
+          "caption": "そんな学生の声を、御社のこれからの事業に活かしてみませんか？",
+          "prosody": {
+            "role": "benefit",
+            "speed": 1.0,
+            "pause_after_seconds": 0.45,
+            "gain_db": 0.8,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "学生の声",
+              "御社のこれからの事業"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "例えば、商品やサービスへの意見を聞き、イベントで学生と交流する方法です。",
+          "caption": "例えば、商品やサービスへの意見を聞き、イベントで学生と交流する方法です。",
+          "prosody": {
+            "role": "example",
+            "speed": 1.0,
+            "pause_after_seconds": 0.4,
+            "gain_db": 0.2,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "商品やサービス",
+              "学生と交流"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "直接話すことから、新しいアイデアが生まれるかもしれません。",
+          "caption": "直接話すことから、新しいアイデアが生まれるかもしれません。",
+          "prosody": {
+            "role": "example",
+            "speed": 1.0,
+            "pause_after_seconds": 0.35,
+            "gain_db": 0.2,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "新しいアイデア"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "企業と学生がつながる方法は、一つではありません。",
+          "caption": "企業と学生がつながる方法は、一つではありません。",
+          "prosody": {
+            "role": "benefit",
+            "speed": 1.0,
+            "pause_after_seconds": 0.4,
+            "gain_db": 0.4,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "企業と学生"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "両方に価値のある、新しい交流の形を考えています。",
+          "caption": "両方に価値のある、新しい交流の形を考えています。",
+          "prosody": {
+            "role": "benefit",
+            "speed": 1.0,
+            "pause_after_seconds": 0.45,
+            "gain_db": 0.6,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "価値のある",
+              "交流"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "御社なら、学生とどのような取り組みをしてみたいですか？",
+          "caption": "御社なら、学生とどのような取り組みをしてみたいですか？",
+          "prosody": {
+            "role": "question",
+            "speed": 1.0,
+            "pause_after_seconds": 0.5,
+            "gain_db": 0.4,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "どのような取り組み"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "プロフィールのリンクや画面のQRコードから、ぜひご意見をお寄せください。",
+          "caption": "プロフィールのリンクや画面のQRコードから、ぜひご意見をお寄せください。",
+          "prosody": {
+            "role": "call_to_action",
+            "speed": 1.0,
+            "pause_after_seconds": 0.45,
+            "gain_db": 0.5,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "アンケート",
+              "QRコード"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "学生の声を、企業の次の可能性へ。",
+          "caption": "学生の声を、企業の次の可能性へ。",
+          "prosody": {
+            "role": "closing",
+            "speed": 1.0,
+            "pause_after_seconds": 0.0,
+            "gain_db": 0.2,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "企業の次の可能性"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        }
+      ],
+      "voice_engine": "pocket-tts-ja-cc"
+    },
+    {
+      "id": "en-female",
+      "language": "en",
+      "gender": "female",
+      "voice": "af_bella",
+      "title": "What Could Student Perspectives Bring to Your Business? | Japan Survey",
+      "description": "What kinds of connections between businesses and university students in Japan would be useful to you? Share your perspective through the profile link or the QR code shown in the video.\n\nThis is independent research for a proposed initiative, not a university-endorsed program or a promise of service. The presenter is a fictional adult generated with AI.\n\n#Japan #StudentEngagement #MarketResearch #BusinessCommunity",
+      "script": [
+        {
+          "speech": "How well do you know university students in Japan?",
+          "caption": "How well do you know university students in Japan?",
+          "prosody": {
+            "role": "hook",
+            "speed": 0.85,
+            "pause_after_seconds": 0.4,
+            "gain_db": 0.5,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "university students in Japan"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "They bring fresh ideas and new perspectives.",
+          "caption": "They bring fresh ideas and new perspectives.",
+          "prosody": {
+            "role": "introduction",
+            "speed": 0.85,
+            "pause_after_seconds": 0.45,
+            "gain_db": 0.2,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "Fresh ideas",
+              "new perspectives"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "Could student perspectives help your business grow?",
+          "caption": "Could student perspectives help your business grow?",
+          "prosody": {
+            "role": "benefit",
+            "speed": 0.85,
+            "pause_after_seconds": 0.5,
+            "gain_db": 0.9,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "student perspectives",
+              "business grow"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "Imagine hearing feedback on your products or services.",
+          "caption": "Imagine hearing feedback on your products or services.",
+          "prosody": {
+            "role": "example",
+            "speed": 0.85,
+            "pause_after_seconds": 0.4,
+            "gain_db": 0.2,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "feedback"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "You could introduce your business to students through events.",
+          "caption": "You could introduce your business to students through events.",
+          "prosody": {
+            "role": "example",
+            "speed": 0.85,
+            "pause_after_seconds": 0.45,
+            "gain_db": 0.4,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "introduce your business",
+              "events"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "We are exploring connections that benefit both sides in Japan.",
+          "caption": "We are exploring connections that benefit both sides in Japan.",
+          "prosody": {
+            "role": "benefit",
+            "speed": 0.85,
+            "pause_after_seconds": 0.45,
+            "gain_db": 0.6,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "benefit both sides"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "What kinds of connections with students interest your business?",
+          "caption": "What kinds of connections with students interest your business?",
+          "prosody": {
+            "role": "question",
+            "speed": 0.85,
+            "pause_after_seconds": 0.5,
+            "gain_db": 0.4,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "connections with students"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "Would English-language engagement with students be useful?",
+          "caption": "Would English-language engagement with students be useful?",
+          "prosody": {
+            "role": "benefit",
+            "speed": 0.85,
+            "pause_after_seconds": 0.5,
+            "gain_db": 0.8,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "English-language engagement"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "Share your view via our profile link or on-screen QR code.",
+          "caption": "Share your view via our profile link or on-screen QR code.",
+          "prosody": {
+            "role": "call_to_action",
+            "speed": 0.85,
+            "pause_after_seconds": 0.5,
+            "gain_db": 0.6,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "profile link",
+              "QR code"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "Student voices. New possibilities for your business.",
+          "caption": "Student voices. New possibilities for your business.",
+          "prosody": {
+            "role": "closing",
+            "speed": 0.85,
+            "pause_after_seconds": 0.0,
+            "gain_db": 0.3,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "Student voices",
+              "New possibilities"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        }
+      ]
+    },
+    {
+      "id": "en-male",
+      "language": "en",
+      "gender": "male",
+      "voice": "am_michael",
+      "title": "What Could Student Perspectives Bring to Your Business? | Japan Survey",
+      "description": "What kinds of connections between businesses and university students in Japan would be useful to you? Share your perspective through the profile link or the QR code shown in the video.\n\nThis is independent research for a proposed initiative, not a university-endorsed program or a promise of service. The presenter is a fictional adult generated with AI.\n\n#Japan #StudentEngagement #MarketResearch #BusinessCommunity",
+      "script": [
+        {
+          "speech": "How well do you know university students in Japan?",
+          "caption": "How well do you know university students in Japan?",
+          "prosody": {
+            "role": "hook",
+            "speed": 0.88,
+            "pause_after_seconds": 0.4,
+            "gain_db": 0.5,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "university students in Japan"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "They bring fresh ideas and new perspectives.",
+          "caption": "They bring fresh ideas and new perspectives.",
+          "prosody": {
+            "role": "introduction",
+            "speed": 0.88,
+            "pause_after_seconds": 0.45,
+            "gain_db": 0.2,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "Fresh ideas",
+              "new perspectives"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "Could student perspectives help your business grow?",
+          "caption": "Could student perspectives help your business grow?",
+          "prosody": {
+            "role": "benefit",
+            "speed": 0.88,
+            "pause_after_seconds": 0.5,
+            "gain_db": 0.9,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "student perspectives",
+              "business grow"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "Imagine hearing feedback on your products or services.",
+          "caption": "Imagine hearing feedback on your products or services.",
+          "prosody": {
+            "role": "example",
+            "speed": 0.88,
+            "pause_after_seconds": 0.4,
+            "gain_db": 0.2,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "feedback"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "You could introduce your business to students through events.",
+          "caption": "You could introduce your business to students through events.",
+          "prosody": {
+            "role": "example",
+            "speed": 0.88,
+            "pause_after_seconds": 0.45,
+            "gain_db": 0.4,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "introduce your business",
+              "events"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "We are exploring connections that benefit both sides in Japan.",
+          "caption": "We are exploring connections that benefit both sides in Japan.",
+          "prosody": {
+            "role": "benefit",
+            "speed": 0.88,
+            "pause_after_seconds": 0.45,
+            "gain_db": 0.6,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "benefit both sides"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "What kinds of connections with students interest your business?",
+          "caption": "What kinds of connections with students interest your business?",
+          "prosody": {
+            "role": "question",
+            "speed": 0.88,
+            "pause_after_seconds": 0.5,
+            "gain_db": 0.4,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "connections with students"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "Would English-language engagement with students be useful?",
+          "caption": "Would English-language engagement with students be useful?",
+          "prosody": {
+            "role": "benefit",
+            "speed": 0.88,
+            "pause_after_seconds": 0.5,
+            "gain_db": 0.8,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "English-language engagement"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "Share your view via our profile link or on-screen QR code.",
+          "caption": "Share your view via our profile link or on-screen QR code.",
+          "prosody": {
+            "role": "call_to_action",
+            "speed": 0.88,
+            "pause_after_seconds": 0.5,
+            "gain_db": 0.6,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "profile link",
+              "QR code"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        },
+        {
+          "speech": "Student voices. New possibilities for your business.",
+          "caption": "Student voices. New possibilities for your business.",
+          "prosody": {
+            "role": "closing",
+            "speed": 0.88,
+            "pause_after_seconds": 0.0,
+            "gain_db": 0.3,
+            "pitch_shift_semitones": 0.0,
+            "emphasis_words": [
+              "Student voices",
+              "New possibilities"
+            ],
+            "emphasis_gain_db": 0.8
+          }
+        }
+      ]
+    }
+  ],
+  "version": "2.1",
+  "models": {
+    "kokoro": {
+      "repo_id": "hexgrad/Kokoro-82M",
+      "revision": "f3ff3571791e39611d31c381e3a41a3af07b4987",
+      "package": "kokoro==0.9.4",
+      "license": "Apache-2.0"
+    },
+    "pocket_tts": {
+      "repo_id": "takuma104/pocket-tts-ja-cc",
+      "revision": "6bfc869a67f0a58fef45349d7f24c741c7ebb58c",
+      "package": "pocket-tts==3.3.0",
+      "license": "CC BY 4.0"
+    }
+  }
+}

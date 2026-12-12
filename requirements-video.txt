@@ -5,4 +5,8 @@ soundfile==0.13.1
 qrcode[pil]==8.2
 opencv-python-headless==4.10.0.84
 torch==2.6.0+cpu
+scipy==1.15.2
+praat-parselmouth==0.4.6
+pyloudnorm==0.1.1
+matplotlib==3.9.4
 
