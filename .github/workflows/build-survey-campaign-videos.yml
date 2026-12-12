@@ -50,9 +50,10 @@ jobs:
           HF_HUB_DISABLE_TELEMETRY: "1"
         run: |
           set -euo pipefail
-          mkdir -p output/survey-campaign-v2.1
-          /tmp/pocket-tts-env/bin/python scripts/generate_pocket_jp_voice.py --config campaign/survey_ads_v2_1.json --out output/survey-campaign-v2.1/pocket-tts-ja 2>&1 | tee output/survey-campaign-v2.1/pocket-tts.log
-          python scripts/generate_survey_ads.py --config campaign/survey_ads_v2_1.json --out output/survey-campaign-v2.1 --pocket-assets-dir output/survey-campaign-v2.1/pocket-tts-ja 2>&1 | tee output/survey-campaign-v2.1/build.log
+          mkdir -p output
+          /tmp/pocket-tts-env/bin/python scripts/generate_pocket_jp_voice.py --config campaign/survey_ads_v2_1.json --out /tmp/pocket-tts-ja 2>&1 | tee /tmp/pocket-tts.log
+          python scripts/generate_survey_ads.py --config campaign/survey_ads_v2_1.json --out output/survey-campaign-v2.1 --pocket-assets-dir /tmp/pocket-tts-ja 2>&1 | tee output/survey-campaign-v2.1/build.log
+          cp /tmp/pocket-tts.log output/survey-campaign-v2.1/pocket-tts.log
           for variant in jp-female jp-male en-female en-male; do
             test -s "output/survey-campaign-v2.1/${variant}.mp4"
           done
