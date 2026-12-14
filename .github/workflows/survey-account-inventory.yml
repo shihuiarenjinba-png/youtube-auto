@@ -1,0 +1,79 @@
+name: Survey advertising account inventory (read only)
+on:
+  push:
+    branches: [codex/survey-jp-social-preflight-20261214]
+    paths: ['.github/workflows/survey-account-inventory.yml']
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check requests
+      - name: Read authorized advertising feeds and Japanese YouTube uploads
+        env:
+          JP1: ${{ secrets.ZERNIO_API_KEY_JP_1 }}
+          JP2: ${{ secrets.ZERNIO_API_KEY_JP_2 }}
+          US1: ${{ secrets.ZERNIO_API_KEY_US_1 }}
+          CLIENT_ID: ${{ secrets.AD_YOUTUBE_CLIENT_ID_JP }}
+          CLIENT_SECRET: ${{ secrets.AD_YOUTUBE_CLIENT_SECRET_JP }}
+          REFRESH_TOKEN: ${{ secrets.AD_YOUTUBE_REFRESH_TOKEN_JP }}
+        shell: python
+        run: |
+          import json, os, requests
+          from pathlib import Path
+          cfg=json.loads(Path("config/social_lanes.json").read_text())
+          assert cfg["base_url"]=="https://zernio.com/api/v1"
+          def get(path,key,params=None):
+              r=requests.get(cfg["base_url"]+path,headers={"Authorization":"Bearer "+key},params=params,timeout=25)
+              if r.status_code!=200:
+                  raise RuntimeError("HTTP_"+str(r.status_code))
+              return r.json()
+          for lang,lane in cfg["languages"].items():
+              for platform in ("instagram","tiktok"):
+                  for row in lane[platform]:
+                      aid=row["account_id"]
+                      key=os.environ[lane["market"]+row["credential_env"][-1]]
+                      try:
+                          h=get("/accounts/"+aid+"/health",key)
+                          if (h.get("accountId") or h.get("id") or h.get("_id"))!=aid or h.get("platform")!=platform:
+                              raise RuntimeError("IDENTITY_MISMATCH")
+                          a=get("/accounts/"+aid+"/posts",key)
+                          posts=a.get("posts",a.get("data"))
+                          if not isinstance(posts,list):
+                              print(json.dumps({"type":"inventory_unknown","account":aid,"platform":platform,"keys":list(a)}));continue
+                          out=[]
+                          for p in posts:
+                              out.append({"id":p.get("id") or p.get("platformPostId") or p.get("_id"),"text":str(p.get("caption") or p.get("text") or p.get("content") or p.get("title") or p.get("description") or "")[:350],"url":p.get("permalink") or p.get("url") or p.get("platformPostUrl") or p.get("shareUrl"),"published":p.get("publishedAt") or p.get("timestamp") or p.get("createdAt")})
+                          print(json.dumps({"type":"inventory","account":aid,"market":lane["market"],"platform":platform,"username":a.get("username") or h.get("username"),"count":len(out),"pagination":{k:a[k] for k in ("hasMore","nextCursor","pagination") if k in a},"posts":out},ensure_ascii=False))
+                      except Exception as e:
+                          print(json.dumps({"type":"inventory_error","account":aid,"platform":platform,"reason":str(e) if str(e).startswith(("HTTP_","IDENTITY_")) else type(e).__name__}))
+          try:
+              r=requests.post("https://oauth2.googleapis.com/token",data={"client_id":os.environ["CLIENT_ID"],"client_secret":os.environ["CLIENT_SECRET"],"refresh_token":os.environ["REFRESH_TOKEN"],"grant_type":"refresh_token"},timeout=20)
+              r.raise_for_status()
+              h={"Authorization":"Bearer "+r.json()["access_token"]}
+              def yt(endpoint,params):
+                  r=requests.get("https://www.googleapis.com/youtube/v3/"+endpoint,headers=h,params=params,timeout=20)
+                  r.raise_for_status()
+                  return r.json()
+              channels=yt("channels",{"part":"contentDetails,snippet","mine":"true"})["items"]
+              assert len(channels)==1 and channels[0]["id"]=="UC4n0nR7IBwN1KKr9T32RP_w"
+              pl=channels[0]["contentDetails"]["relatedPlaylists"]["uploads"]
+              rows=[];page=None
+              for _ in range(20):
+                  params={"part":"snippet,status","playlistId":pl,"maxResults":50}
+                  if page:params["pageToken"]=page
+                  data=yt("playlistItems",params)
+                  rows.extend({"id":x["snippet"]["resourceId"]["videoId"],"title":x["snippet"]["title"],"privacy":x.get("status",{}).get("privacyStatus")} for x in data.get("items",[]))
+                  page=data.get("nextPageToken")
+                  if not page:break
+              print(json.dumps({"type":"youtube_inventory","account":channels[0]["id"],"count":len(rows),"complete":not bool(page),"posts":rows},ensure_ascii=False))
+          except Exception as e:
+              print(json.dumps({"type":"youtube_error","reason":type(e).__name__}))
