@@ -85,6 +85,8 @@ jobs:
       - name: Verify production intake (no submissions)
         shell: python
         run: |
+          import os, sys
+          sys.path.insert(0, os.getcwd())
           from scripts.run_survey_social import check_intake
           failed = False
           for lang, campaigns in (("ja", ("jp-female", "jp-male", "direct")), ("en", ("en-female", "en-male", "direct"))):
