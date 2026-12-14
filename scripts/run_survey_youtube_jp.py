@@ -93,7 +93,12 @@ def main():
         for record in records:
             vid=record.get("platform_post_id")
             if vid:
-                print(json.dumps(identify(service,vid)))
+                result = identify(service,vid)
+                if result["public_api_confirmed"] and record["status"] in {"CREATED","SUBMISSION_UNKNOWN"}:
+                    if os.environ.get("GITHUB_EVENT_NAME")!="workflow_dispatch":
+                        hold("RECONCILIATION_GATE")
+                    ledger.update_post(record["idempotency_key_sha256"],status="PUBLISHED",published_url=result["url"],published_url_verified=False,post_status="public_api_confirmed",published_at=datetime.now(timezone.utc).isoformat())
+                print(json.dumps(result))
             else:
                 print(json.dumps({"status":record["status"],"reconciliation":"MANUAL_ID_REQUIRED"}))
         return
@@ -106,7 +111,7 @@ def main():
     now=datetime.now(timezone.utc)
     policy=ledger_policy_state(state,campaign_id=args.campaign,video_sha256=v["sha256"],platform="youtube",account_id=CHANNEL,idempotency_key_sha256=key,now=now)
     blockers=[]
-    if duplicates or policy["duplicate_found"]:
+    if duplicates or policy["duplicate_found"] or any(r.get("idempotency_key_sha256")==key for r in records):
         blockers.append("DUPLICATE")
     if any(r["status"] in {"RESERVED","CREATED","SUBMISSION_UNKNOWN","MEDIA_UPLOADED"} for r in records):
         blockers.append("UNRESOLVED_PRIOR_SUBMISSION")
