@@ -1,0 +1,21 @@
+name: Survey JP YouTube (guarded)
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [plan, publish, reconcile]
+        default: plan
+      campaign:
+        type: choice
+        options: [jp-female, jp-male]
+        default: jp-female
+permissions:
+  contents: read
+jobs:
+  registration-only:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo 'Registration only. Select codex/survey-jp-social-preflight-20261214 for the guarded workflow.'
+          exit 1
