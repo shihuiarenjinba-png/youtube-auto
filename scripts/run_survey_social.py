@@ -88,10 +88,12 @@ def post_body(platform, account_id, caption, url, tiktok):
     elif platform == "tiktok":
         if not tiktok:
             hold("TIKTOK_OPTIONS_NOT_APPROVED")
-        target["platformSpecificData"] = {"tiktokSettings": tiktok}
     else:
         hold("PLATFORM")
-    return {"content": caption, "mediaItems": [{"type": "video", "url": url}], "platforms": [target], "publishNow": True}
+    body = {"content": caption, "mediaItems": [{"type": "video", "url": url}], "platforms": [target], "publishNow": True}
+    if platform == "tiktok":
+        body["tiktokSettings"] = tiktok
+    return body
 
 
 def tiktok_options(client, account_id, seconds, approved):
