@@ -57,7 +57,7 @@ def scan(service, playlist):
     hold("UPLOAD_SCAN_INCOMPLETE")
 
 def metadata(v):
-    title = v["title"]
+    title = v["title"] if v["campaign"]=="jp-female" else "学生と企業の意見交換に関するアンケート｜琉球大学の学生との交流ニーズ調査"
     description = v["description"]
     if v["survey_url"] not in description:
         description += "\n\n" + v["survey_url"]
@@ -106,7 +106,7 @@ def main():
     if v["sha256"]!=HASHES[args.campaign]:
         hold("PINNED_MEDIA_HASH")
     body=metadata(v)
-    duplicates=[r for r in rows if r.get("snippet",{}).get("title")==v["title"] or v["survey_url"] in r.get("snippet",{}).get("description","")]
+    duplicates=[r for r in rows if r.get("snippet",{}).get("title")==body["snippet"]["title"] or v["survey_url"] in r.get("snippet",{}).get("description","")]
     key=hashlib.sha256(("survey-youtube:"+CHANNEL+":"+v["sha256"]).encode()).hexdigest()
     now=datetime.now(timezone.utc)
     policy=ledger_policy_state(state,campaign_id=args.campaign,video_sha256=v["sha256"],platform="youtube",account_id=CHANNEL,idempotency_key_sha256=key,now=now)
