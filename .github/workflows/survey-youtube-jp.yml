@@ -1,0 +1,61 @@
+name: Survey JP YouTube (guarded)
+on:
+  push:
+    branches: [codex/survey-jp-social-preflight-20261214]
+    paths: ['.github/workflows/survey-youtube-jp.yml', 'scripts/run_survey_youtube_jp.py']
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [plan, publish, reconcile]
+        default: plan
+      campaign:
+        type: choice
+        options: [jp-female, jp-male]
+        default: jp-female
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: survey-social-publication
+  cancel-in-progress: false
+jobs:
+  plan-or-publish:
+    if: github.ref == 'refs/heads/codex/survey-jp-social-preflight-20261214'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check requests google-auth google-api-python-client
+      - uses: actions/download-artifact@v4
+        with:
+          name: survey-campaign-v2.1-video-deliverables
+          run-id: 48931267382
+          github-token: ${{ github.token }}
+          path: survey-media
+      - name: Verify or publish one reviewed video
+        env:
+          MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'plan' }}
+          CAMPAIGN: ${{ inputs.campaign || 'jp-female' }}
+          SURVEY_RELEASE_VERIFIED: ${{ vars.SURVEY_RELEASE_VERIFIED }}
+          SOCIAL_LEDGER_TOKEN: ${{ github.token }}
+          CLIENT_ID: ${{ secrets.AD_YOUTUBE_CLIENT_ID_JP }}
+          CLIENT_SECRET: ${{ secrets.AD_YOUTUBE_CLIENT_SECRET_JP }}
+          REFRESH_TOKEN: ${{ secrets.AD_YOUTUBE_REFRESH_TOKEN_JP }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$MODE" == plan ]]; then
+            python scripts/run_survey_youtube_jp.py --media survey-media --campaign jp-female --mode plan
+            python scripts/run_survey_youtube_jp.py --media survey-media --campaign jp-male --mode plan
+          else
+            python scripts/run_survey_youtube_jp.py --media survey-media --campaign "$CAMPAIGN" --mode "$MODE"
+          fi
