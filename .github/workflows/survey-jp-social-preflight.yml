@@ -1,0 +1,29 @@
+# Default-branch registration for the guarded survey workflow.
+# Choose codex/survey-jp-social-preflight-20261214 when dispatching.
+# This main-branch copy never accesses secrets, media, or SNS.
+name: Survey bilingual social publication (guarded)
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        type: boolean
+        default: false
+        description: 'Publish only after production intake and release evidence are verified'
+      platform:
+        type: choice
+        options: [all, instagram, tiktok]
+        default: all
+      tiktok_approved:
+        type: boolean
+        default: false
+        description: 'Creator reviewed exact videos/captions and explicitly approved TikTok settings'
+permissions:
+  contents: read
+jobs:
+  registration-only:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Select the dedicated survey branch
+        run: |
+          echo "No publication on main. Select codex/survey-jp-social-preflight-20261214."
+          exit 1
