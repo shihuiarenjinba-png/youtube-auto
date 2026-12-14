@@ -1,19 +1,41 @@
-name: Survey JP social preflight (no posting)
+name: Survey bilingual social publication (guarded)
 on:
   push:
     branches: [codex/survey-jp-social-preflight-20261214]
-    paths: ['.github/workflows/survey-jp-social-preflight.yml']
+    paths: ['.github/workflows/survey-jp-social-preflight.yml', 'scripts/run_survey_social.py']
   workflow_dispatch:
+    inputs:
+      publish:
+        type: boolean
+        default: false
+        description: 'Publish only after production intake and release evidence are verified'
+      platform:
+        type: choice
+        options: [all, instagram, tiktok]
+        default: all
+      tiktok_approved:
+        type: boolean
+        default: false
+        description: 'Creator reviewed exact videos/captions; approves public, comments on, duet/stitch off, own business disclosure, AI label'
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: survey-jp-social-preflight
+  group: survey-social-publication
   cancel-in-progress: false
 jobs:
-  japanese-social-health:
+  plan-or-publish:
+    if: github.ref == 'refs/heads/codex/survey-jp-social-preflight-20261214'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
+    permissions:
+      contents: write
+      actions: read
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        language: [ja, en]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -22,58 +44,56 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install --disable-pip-version-check requests
-      - name: Read-only Japanese Instagram and TikTok health
-        env:
-          ZERNIO_API_KEY_1: ${{ secrets.ZERNIO_API_KEY_JP_1 }}
-          ZERNIO_API_KEY_2: ${{ secrets.ZERNIO_API_KEY_JP_2 }}
-        run: python scripts/check_social_accounts.py --language ja
-  approved-media:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
       - uses: actions/download-artifact@v4
         with:
           name: survey-campaign-v2.1-video-deliverables
           run-id: 48931267382
           github-token: ${{ github.token }}
           path: survey-media
-      - name: Verify pinned build media and copy without publishing
-        shell: python
+      - name: Plan or explicitly authorized publication
+        env:
+          LANGUAGE: ${{ matrix.language }}
+          PLATFORM: ${{ inputs.platform || 'all' }}
+          PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+          TIKTOK_APPROVED: ${{ github.event_name == 'workflow_dispatch' && inputs.tiktok_approved }}
+          SURVEY_RELEASE_VERIFIED: ${{ vars.SURVEY_RELEASE_VERIFIED }}
+          SOCIAL_LEDGER_TOKEN: ${{ github.token }}
+          JP_KEY_1: ${{ secrets.ZERNIO_API_KEY_JP_1 }}
+          JP_KEY_2: ${{ secrets.ZERNIO_API_KEY_JP_2 }}
+          US_KEY_1: ${{ secrets.ZERNIO_API_KEY_US_1 }}
+        shell: bash
         run: |
-          import hashlib, json
-          from pathlib import Path
-          root = Path("survey-media")
-          q = json.loads((root / "quality-report.json").read_text(encoding="utf-8"))
-          if q.get("version") != "2.1" or q.get("posting_performed") is not False:
-              raise SystemExit("HOLD_WRONG_BUILD")
-          for campaign in ("jp-female", "jp-male"):
-              rows = [v for v in q["videos"] if v["campaign"] == campaign]
-              if len(rows) != 1:
-                  raise SystemExit("HOLD_MEDIA_MANIFEST")
-              v = rows[0]
-              p = root / (campaign + ".mp4")
-              if v["file"] != p.name or hashlib.sha256(p.read_bytes()).hexdigest() != v["sha256"]:
-                  raise SystemExit("HOLD_MEDIA_HASH")
-              if (v["width"], v["height"], v["video_codec"], v["audio_codec"]) != (1080, 1920, "h264", "aac"):
-                  raise SystemExit("HOLD_MEDIA_FORMAT")
-              if not v.get("description") or not v.get("title") or "campaign=" + campaign not in v.get("survey_url", ""):
-                  raise SystemExit("HOLD_COPY_OR_URL")
-              print(json.dumps({"campaign": campaign, "media_sha256": v["sha256"], "duration_seconds": v["duration_seconds"], "copy_present": True, "post_performed": False}))
-  public-intake-status:
+          set -euo pipefail
+          if [[ "$LANGUAGE" == ja ]]; then
+            export ZERNIO_API_KEY_1="$JP_KEY_1" ZERNIO_API_KEY_2="$JP_KEY_2"
+          elif [[ "$LANGUAGE" == en ]]; then
+            export ZERNIO_API_KEY_1="$US_KEY_1" ZERNIO_API_KEY_2=""
+          else exit 2; fi
+          unset JP_KEY_1 JP_KEY_2 US_KEY_1
+          args=(--language "$LANGUAGE" --media survey-media --platform "$PLATFORM")
+          if [[ "$PUBLISH" == true ]]; then args+=(--publish); fi
+          if [[ "$TIKTOK_APPROVED" == true ]]; then args+=(--tiktok-approved); fi
+          python scripts/run_survey_social.py "${args[@]}"
+  public-intake:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Inspect live public configuration only
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: python -m pip install --disable-pip-version-check requests
+      - name: Verify production intake (no submissions)
         shell: python
         run: |
-          import html, json, re, urllib.request
-          base = "https://question-for-market-production.lingering-salad-74bc.workers.dev/"
-          for campaign in ("jp-female", "jp-male", "direct"):
-              with urllib.request.urlopen(base + "?lang=ja&campaign=" + campaign, timeout=20) as r:
-                  body = r.read(256000).decode("utf-8")
-              match = re.search(r'<script[^>]+id=["\']survey-config["\'][^>]*>(.*?)</script>', body, re.I|re.S)
-              if not match:
-                  raise SystemExit("HOLD_PUBLIC_CONFIG_MISSING")
-              cfg = json.loads(html.unescape(match.group(1)))
-              print(json.dumps({"campaign": campaign, "enabled": cfg.get("enabled") is True, "environment": cfg.get("environment"), "retention_days": cfg.get("retentionDays"), "post_performed": False}))
-          print("READ_ONLY_CHECK_COMPLETE; this workflow never uploads or posts.")
+          from scripts.run_survey_social import check_intake
+          failed = False
+          for lang, campaigns in (("ja", ("jp-female", "jp-male", "direct")), ("en", ("en-female", "en-male", "direct"))):
+              for campaign in campaigns:
+                  try:
+                      check_intake(lang, campaign)
+                      print(lang, campaign, "OPEN")
+                  except Exception as exc:
+                      print(lang, campaign, str(exc) if str(exc).startswith("HOLD_") else type(exc).__name__)
+                      failed = True
+          if failed:
+              raise SystemExit(1)
