@@ -1,0 +1,94 @@
+name: Survey YouTube daily JP-US (guarded)
+on:
+  push:
+    branches: [codex/survey-youtube-daily-20261215, main]
+    paths: ['.github/workflows/survey-youtube-daily.yml', 'scripts/run_survey_youtube_daily.py', 'config/account_namespaces.json']
+  workflow_dispatch:
+    inputs:
+      market:
+        type: choice
+        options: [both, jp, us]
+        default: both
+      mode:
+        type: choice
+        options: [plan, publish]
+        default: plan
+  schedule:
+    - cron: '17 0 * * *'
+permissions:
+  contents: read
+  actions: read
+# Share the existing serialization group with legacy survey publication.
+concurrency:
+  group: survey-social-publication
+  cancel-in-progress: false
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check requests google-auth google-api-python-client
+      - run: python -m py_compile scripts/run_survey_youtube_daily.py
+      - run: python scripts/run_survey_youtube_daily.py --self-test
+  youtube:
+    needs: tests
+    if: github.repository == 'shihuiarenjinba-png/youtube-auto' && (github.ref_name == 'main' || github.ref_name == 'codex/survey-youtube-daily-20261215')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        market: ${{ inputs.market == 'jp' && fromJSON('["jp"]') || inputs.market == 'us' && fromJSON('["us"]') || fromJSON('["jp","us"]') }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check requests google-auth google-api-python-client
+      - name: Retrieve pinned existing media (no new rendering)
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: survey-campaign-v2.1-video-deliverables
+          run-id: 48931267382
+          github-token: ${{ github.token }}
+          path: survey-media
+      - name: Verify or run one independent market
+        env:
+          SURVEY_MARKET: ${{ matrix.market }}
+          MODE: ${{ github.ref_name == 'main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'publish')) && 'publish' || 'plan' }}
+          SOCIAL_LEDGER_TOKEN: ${{ github.token }}
+          SURVEY_RELEASE_VERIFIED: ${{ vars.SURVEY_RELEASE_VERIFIED }}
+          SURVEY_YOUTUBE_AUTO_ENABLED_JP: ${{ vars.SURVEY_YOUTUBE_AUTO_ENABLED_JP }}
+          SURVEY_YOUTUBE_AUTO_ENABLED_US: ${{ vars.SURVEY_YOUTUBE_AUTO_ENABLED_US }}
+          SURVEY_YOUTUBE_OAUTH_PRODUCTION_JP: ${{ vars.SURVEY_YOUTUBE_OAUTH_PRODUCTION_JP }}
+          SURVEY_YOUTUBE_OAUTH_PRODUCTION_US: ${{ vars.SURVEY_YOUTUBE_OAUTH_PRODUCTION_US }}
+          SURVEY_YOUTUBE_PROFILE_LINK_VERIFIED_JP: ${{ vars.SURVEY_YOUTUBE_PROFILE_LINK_VERIFIED_JP }}
+          SURVEY_YOUTUBE_PROFILE_LINK_VERIFIED_US: ${{ vars.SURVEY_YOUTUBE_PROFILE_LINK_VERIFIED_US }}
+          AD_YOUTUBE_CLIENT_ID_JP: ${{ matrix.market == 'jp' && secrets.AD_YOUTUBE_CLIENT_ID_JP || '' }}
+          AD_YOUTUBE_CLIENT_SECRET_JP: ${{ matrix.market == 'jp' && secrets.AD_YOUTUBE_CLIENT_SECRET_JP || '' }}
+          AD_YOUTUBE_REFRESH_TOKEN_JP: ${{ matrix.market == 'jp' && secrets.AD_YOUTUBE_REFRESH_TOKEN_JP || '' }}
+          AD_YOUTUBE_CLIENT_ID_US: ${{ matrix.market == 'us' && secrets.AD_YOUTUBE_CLIENT_ID_US || '' }}
+          AD_YOUTUBE_CLIENT_SECRET_US: ${{ matrix.market == 'us' && secrets.AD_YOUTUBE_CLIENT_SECRET_US || '' }}
+          AD_YOUTUBE_REFRESH_TOKEN_US: ${{ matrix.market == 'us' && secrets.AD_YOUTUBE_REFRESH_TOKEN_US || '' }}
+        run: python scripts/run_survey_youtube_daily.py --market "$SURVEY_MARKET" --mode "$MODE" --media survey-media
+      - name: Preserve public metric snapshot, not credentials or private analytics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: survey-youtube-public-metrics-${{ matrix.market }}-${{ github.run_id }}
+          path: survey-youtube-metrics-${{ matrix.market }}.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
