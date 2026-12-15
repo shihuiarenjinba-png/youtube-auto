@@ -1,0 +1,416 @@
+"""Isolated JP/US survey YouTube daily runner. No credential values or private
+analytics in logs or the public repository. Reuse V2.1 and the existing durable
+advertising ledger; ambiguous writes are never retried.
+"""
+import argparse, base64, hashlib, html, json, os, re, sys, time, unittest
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+import requests
+from google.oauth2.credentials import Credentials
+from googleapiclient.discovery import build
+from googleapiclient.http import MediaFileUpload
+from googleapiclient.errors import HttpError
+
+ROOT=Path(__file__).resolve().parents[1]
+REPO="shihuiarenjinba-png/youtube-auto"
+LEDGER_BRANCH="codex/survey-jp-social-preflight-20261214"
+LEDGER_PATH="data/social_post_ledger.json"
+BASE="https://question-for-market-production.lingering-salad-74bc.workers.dev/"
+PRIVACY="https://namidata-lab-public.lingering-salad-74bc.workers.dev/legal/disclosure-request"
+HASHES={
+    "jp-female":"3f0a3d8938b502c15b76997c1bcde02aa4bbb9ce6120fc84444d15f60daf7deb",
+    "jp-male":"f8c8576c564d2b69f69d0295cd930803e161c06c767977a521da2e574ab26441",
+    "en-female":"5c7130f8627b4588cd5dc510834ddc545b0a42d304983db2f7d58558de02d56d"
+}
+# English male hash must come from the pinned manifest and independent reviewed hash.
+# Until the exact hash is verified against the original artifact, hold that asset.
+JP_CHANNEL="UC4n0nR7IBwN1KKr9T32RP_w"
+DENY={"UCCuMoJvZvdeUTdLaZR5tzPw","UCeyLvckqiM7eYMgKOAh_OkA"}
+UPLOAD_SCOPES={"https://www.googleapis.com/auth/"+s for s in ("youtube.upload","youtube","youtube.force-ssl","youtubepartner")}
+UNCERTAIN={"RESERVED","CREATED","SUBMISSION_UNKNOWN","MEDIA_UPLOADED"}
+ACTIVE=UNCERTAIN|{"PUBLISHED","FAILED"}
+RUN_ID=os.environ.get("GITHUB_RUN_ID","local-test")
+
+def hold(reason):
+    raise RuntimeError("HOLD_" + reason)
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def read_media(folder, campaign, language):
+    q = json.loads((folder / "quality-report.json").read_text(encoding="utf-8"))
+    if q.get("version") != "2.1" or q.get("posting_performed") is not False:
+        hold("WRONG_BUILD")
+    rows = [v for v in q["videos"] if v["campaign"] == campaign]
+    if len(rows) != 1:
+        hold("MEDIA_MANIFEST")
+    v = rows[0]
+    p = folder / (campaign + ".mp4")
+    if v["file"] != p.name or digest(p) != v["sha256"]:
+        hold("MEDIA_HASH")
+    if (v["width"], v["height"], v["video_codec"], v["audio_codec"]) != (1080, 1920, "h264", "aac"):
+        hold("MEDIA_FORMAT")
+    url = BASE + "?lang=" + language + "&campaign=" + campaign
+    if v["survey_url"] != url or not v.get("description") or not v.get("title"):
+        hold("COPY_OR_URL")
+    if language == "ja":
+        lead = "琉球大学の学生と企業・経営者をつなぐ交流事業を検討しています。企業PRや体験イベント、意見交換などへのニーズを調査しています。アンケートへのご協力をお願いします。"
+    else:
+        lead = "We are exploring ways to connect businesses with university students in Japan through promotional activities, experiential events and the exchange of ideas. Please help us by completing our market survey."
+    caption = lead + "\n\n" + v["description"] + "\n" + url
+    if len(caption) > 2000:
+        hold("CAPTION_LENGTH")
+    return p, v, caption
+
+
+def check_intake(language, campaign):
+    url = BASE + "?lang=" + language + "&campaign=" + campaign
+    r = requests.get(url, timeout=20, headers={"User-Agent": "survey-video-build/1.0"}, allow_redirects=False)
+    if r.status_code != 200:
+        hold("PUBLIC_HTTP_" + str(r.status_code))
+    match = re.search(r'<script[^>]+id=["\']survey-config["\'][^>]*>(.*?)</script>', r.text[:256000], re.I | re.S)
+    if not match:
+        hold("PUBLIC_CONFIG_MISSING")
+    cfg = json.loads(html.unescape(match.group(1)))
+    if not (cfg.get("enabled") is True and cfg.get("environment") == "production" and str(cfg.get("retentionDays")) == "365" and cfg.get("privacyUrl") == PRIVACY and cfg.get("turnstileSiteKey")):
+        hold("INTAKE_NOT_VERIFIED_OPEN")
+    return True
+
+
+
+def emit(**data):
+    print(json.dumps(data,ensure_ascii=False,sort_keys=True),flush=True)
+
+def now():
+    return datetime.now(timezone.utc)
+
+def safe_error(exc):
+    if isinstance(exc,HttpError):
+        reason="unknown"
+        try:
+            v=json.loads(exc.content)["error"]["errors"][0]["reason"]
+            if isinstance(v,str) and re.fullmatch(r"[A-Za-z0-9_]{1,64}",v):
+                reason=v
+        except Exception:
+            pass
+        return "HTTP_"+str(exc.resp.status)+"_"+reason
+    s=str(exc)
+    return s if re.fullmatch(r"HOLD_[A-Z0-9_]{1,100}",s) else type(exc).__name__
+
+def lane(market):
+    config=json.loads((ROOT/"config/account_namespaces.json").read_text())
+    entry=config["advertising"][market]
+    lang="ja" if market=="jp" else "en"
+    if entry["language"]!=lang or entry["market"]!=market.upper() or config["advertising"]["fallback_policy"]!="DENY":
+        hold("NAMESPACE")
+    expected=entry.get("expected_channel_id") or ""
+    if expected in DENY or (market=="jp" and expected!=JP_CHANNEL) or (market=="us" and expected==JP_CHANNEL):
+        hold("CHANNEL_CONFIG")
+    return expected,lang
+
+def api(market,expected):
+    keys=["CLIENT_ID","CLIENT_SECRET","REFRESH_TOKEN"]
+    names=["AD_YOUTUBE_"+k+"_"+market.upper() for k in keys]
+    missing=[n for n in names if not os.environ.get(n,"").strip()]
+    if missing:
+        emit(market=market,missing_secret_names=missing,expected_channel_configured=bool(expected))
+        hold("OAUTH_SECRETS_MISSING")
+    data={k.lower():os.environ[n] for k,n in zip(keys,names)}
+    data["grant_type"]="refresh_token"
+    r=requests.post("https://oauth2.googleapis.com/token",data=data,timeout=20)
+    if r.status_code!=200:
+        try:
+            e=r.json().get("error","unknown")
+        except Exception:
+            e="unknown"
+        if e not in {"invalid_grant","invalid_client","unauthorized_client","invalid_request","access_denied"}: e="unknown"
+        emit(market=market,oauth_http=r.status_code,oauth_error=e)
+        hold("OAUTH_REFRESH")
+    token=r.json()
+    scopes=set(str(token.get("scope") or "").split())
+    if not scopes & UPLOAD_SCOPES:
+        hold("UPLOAD_SCOPE")
+    service=build("youtube","v3",credentials=Credentials(token=token["access_token"]),cache_discovery=False)
+    rows=service.channels().list(part="snippet,contentDetails",mine=True,maxResults=2).execute(num_retries=0).get("items",[])
+    if len(rows)!=1:
+        hold("CHANNEL_IDENTITY")
+    actual=rows[0]["id"]
+    if actual in DENY or (market=="us" and actual==JP_CHANNEL):
+        hold("WRONG_CHANNEL")
+    if not expected:
+        emit(market=market,candidate_channel_id=actual,expected_channel_configured=False,write_performed=False)
+        hold("US_CHANNEL_ID_NOT_CONFIRMED")
+    if actual!=expected:
+        hold("CHANNEL_IDENTITY")
+    emit(market=market,channel_id=actual,oauth_refresh=True,upload_scope=True,read_access=True,analytics_scope="https://www.googleapis.com/auth/yt-analytics.readonly" in scopes,expires_in=token.get("expires_in"),oauth_production_confirmed=os.environ.get("SURVEY_YOUTUBE_OAUTH_PRODUCTION_"+market.upper())=="true")
+    return service,rows[0]["contentDetails"]["relatedPlaylists"]["uploads"]
+
+def inventory(service,playlist,channel):
+    result=[]
+    page=None
+    for _ in range(20):
+        args=dict(part="contentDetails",playlistId=playlist,maxResults=50)
+        if page: args["pageToken"]=page
+        data=service.playlistItems().list(**args).execute(num_retries=0)
+        ids=[x["contentDetails"]["videoId"] for x in data.get("items",[])]
+        if ids:
+            items=service.videos().list(part="snippet,status",id=",".join(ids)).execute(num_retries=0).get("items",[])
+            if len(items)!=len(ids) or any(x["snippet"]["channelId"]!=channel for x in items):
+                hold("INVENTORY_INCOMPLETE")
+            result.extend(items)
+        page=data.get("nextPageToken")
+        if not page: return result
+    hold("INVENTORY_INCOMPLETE")
+
+def stamp(s):
+    try: return datetime.fromisoformat(s.replace("Z","+00:00"))
+    except (AttributeError,ValueError): return None
+
+def key_for(channel,sha):
+    # Same identity formula as the legacy Japanese uploader.
+    return hashlib.sha256(("survey-youtube:"+channel+":"+sha).encode()).hexdigest()
+
+def marker(key):
+    return "Survey asset ID: "+key
+
+def media(folder,campaign,lang):
+    path,v,_=read_media(folder,campaign,lang)
+    if v["sha256"]!=HASHES.get(campaign):
+        hold("PINNED_MEDIA_HASH")
+    title=v["title"]
+    if campaign=="jp-male":
+        title="学生と企業の意見交換に関するアンケート｜琉球大学の学生との交流ニーズ調査"
+    if campaign=="en-male":
+        title="Student and business exchange in Japan | Market survey"
+    desc=v["description"]
+    if v["survey_url"] not in desc: desc+="\n\n"+v["survey_url"]
+    if lang=="ja":
+        desc+="\n\n本動画はAIによる合成音声・映像を使用しています。大学公認・公式提携の事業ではありません。アンケートは動画内QRコードからもアクセスできます。"
+        if campaign=="jp-male" and ("Pocket TTS" not in desc or "creativecommons.org/licenses/by/4.0" not in desc):
+            hold("VOICE_ATTRIBUTION")
+    else:
+        desc+="\n\nThis video uses AI-generated audio and visuals. This is an independent initiative, not officially endorsed by or affiliated with a university. Scan the QR code in the video to access the survey."
+    return path,v,title,desc
+
+def body_for(title,desc,lang,key):
+    desc+="\n\n"+marker(key)
+    if not title or len(title)>100 or len(desc.encode("utf-8"))>5000 or any(c in title+desc for c in "<>"):
+        hold("METADATA")
+    return {"snippet":{"title":title,"description":desc,"categoryId":"22","defaultLanguage":lang},"status":{"privacyStatus":"public","selfDeclaredMadeForKids":False,"containsSyntheticMedia":True}}
+
+def gh(method,payload=None):
+    token=os.environ.get("SOCIAL_LEDGER_TOKEN","")
+    if not token: hold("LEDGER_TOKEN")
+    url="https://api.github.com/repos/"+REPO+"/contents/"+LEDGER_PATH
+    headers={"Authorization":"Bearer "+token,"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"}
+    return requests.request(method,url,headers=headers,params={"ref":LEDGER_BRANCH} if method=="GET" else None,json=payload,timeout=30)
+
+def read_ledger():
+    r=gh("GET")
+    if r.status_code!=200: hold("LEDGER_READ")
+    data=r.json()
+    state=json.loads(base64.b64decode(data["content"]))
+    if state.get("schema_version")!=1 or not isinstance(state.get("records"),list): hold("LEDGER_SCHEMA")
+    return state,data["sha"]
+
+def mutate(fn):
+    # CAS retries only for explicit 409 conflicts; never repeat a video upload.
+    for _ in range(4):
+        state,sha=read_ledger()
+        fn(state["records"])
+        content=base64.b64encode((json.dumps(state,ensure_ascii=False,indent=2)+"\n").encode()).decode()
+        r=gh("PUT",{"message":"Update survey YouTube ledger [social-ledger]","branch":LEDGER_BRANCH,"sha":sha,"content":content})
+        if r.status_code==200: return
+        if r.status_code!=409: hold("LEDGER_WRITE")
+        time.sleep(2)
+    hold("LEDGER_CONFLICT")
+
+def channel_records(records,channel):
+    return [r for r in records if r.get("platform")=="youtube" and r.get("account_id")==channel]
+
+def policy(records,channel,sha,key,at):
+    rows=channel_records(records,channel)
+    if any(r.get("status") not in ACTIVE|{"ABORTED_BEFORE_POST"} for r in rows):
+        hold("LEDGER_STATUS_UNKNOWN")
+    if any(r.get("status") in UNCERTAIN for r in rows): return "UNRESOLVED_PRIOR_SUBMISSION"
+    if any(r.get("status") in ACTIVE and (r.get("idempotency_key_sha256")==key or r.get("video_sha256")==sha) for r in rows): return "DUPLICATE"
+    for r in rows:
+        if r.get("status") in ACTIVE:
+            d=stamp(r.get("published_at")) or stamp(r.get("reserved_at")) or stamp(r.get("updated_at"))
+            if not d or at-d<timedelta(days=1): return "DAILY_CAP"
+    return None
+
+def reserve(record):
+    def change(rows):
+        reason=policy(rows,record["account_id"],record["video_sha256"],record["idempotency_key_sha256"],now())
+        if reason: hold(reason)
+        matches=[i for i,r in enumerate(rows) if r.get("idempotency_key_sha256")==record["idempotency_key_sha256"]]
+        if len(matches)>1: hold("LEDGER_DUPLICATE_KEY")
+        if matches: rows[matches[0]]=record
+        else: rows.append(record)
+    mutate(change)
+
+def update(key,channel,expected,**data):
+    def change(rows):
+        matches=[r for r in channel_records(rows,channel) if r.get("idempotency_key_sha256")==key]
+        if len(matches)!=1 or matches[0].get("status") not in expected: hold("LEDGER_TRANSITION")
+        matches[0].update(data,updated_at=now().isoformat(),last_reconciled_at=now().isoformat(),last_run_id=RUN_ID)
+    mutate(change)
+
+def identify(service,channel,vid):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{11}",vid): hold("VIDEO_ID")
+    items=service.videos().list(part="snippet,status,processingDetails,statistics",id=vid).execute(num_retries=0).get("items",[])
+    if len(items)!=1 or items[0]["snippet"]["channelId"]!=channel: hold("VIDEO_IDENTITY")
+    x=items[0]; s=x["status"]; p=x.get("processingDetails",{}).get("processingStatus")
+    url="https://www.youtube.com/watch?v="+vid
+    ready=s.get("privacyStatus")=="public" and s.get("uploadStatus")=="processed" and p=="succeeded"
+    public_url=False
+    if ready:
+        try:
+            rr=requests.get("https://www.youtube.com/oembed",params={"url":url,"format":"json"},timeout=20)
+            public_url=rr.status_code==200 and rr.json().get("title")==x["snippet"]["title"]
+        except Exception: pass
+    result={"video_id":vid,"privacy":s.get("privacyStatus"),"upload_status":s.get("uploadStatus"),"processing":p,"public_url_verified":public_url,"url":url}
+    if ready and public_url:
+        result["published_at"]=x["snippet"].get("publishedAt")
+        result["public_counts"]={k:int(v) for k,v in x.get("statistics",{}).items() if k in {"viewCount","likeCount","commentCount"}}
+        result["metrics_at"]=now().isoformat()
+    return result
+
+def reconcile(service,channel,records,items,write):
+    for r in channel_records(records,channel):
+        if r.get("status") not in UNCERTAIN|{"PUBLISHED"}: continue
+        key=r["idempotency_key_sha256"]
+        vid=r.get("platform_post_id")
+        if not vid:
+            matches=[x["id"] for x in items if marker(key) in x["snippet"].get("description","")]
+            if len(matches)!=1:
+                emit(status="HOLD_UNCERTAIN_ID",market=r.get("market"),campaign=r.get("campaign_id"));continue
+            vid=matches[0]
+        try:
+            result=identify(service,channel,vid)
+            emit(channel_id=channel,campaign=r.get("campaign_id"),**result)
+            if write and result["public_url_verified"]:
+                update(key,channel,UNCERTAIN|{"PUBLISHED"},status="PUBLISHED",platform_post_id=vid,published_url=result["url"],published_url_verified=True,published_at=result.get("published_at") or r.get("published_at") or now().isoformat(),post_status="public_api_and_oembed_confirmed",public_counts=result["public_counts"],metrics_at=result["metrics_at"],api_result={k:result[k] for k in ("privacy","upload_status","processing")})
+            elif write and r.get("status")=="PUBLISHED":
+                # Preserve history but never claim a new public verification.
+                update(key,channel,{"PUBLISHED"},published_url_verified=False,post_status="public_recheck_failed",public_counts={},metrics_at=None)
+        except Exception as exc:
+            emit(status="RECONCILE_FAILED",reason=safe_error(exc),campaign=r.get("campaign_id"))
+
+def run(args):
+    market=args.market
+    if os.environ.get("GITHUB_REPOSITORY")!=REPO: hold("REPOSITORY")
+    event=os.environ.get("GITHUB_EVENT_NAME")
+    ref=os.environ.get("GITHUB_REF_NAME")
+    write=ref=="main" and event in {"schedule","workflow_dispatch"} and args.mode=="publish"
+    expected,lang=lane(market)
+    prefix="jp" if market=="jp" else "en"
+    candidates=[]
+    for campaign in (prefix+"-female",prefix+"-male"):
+        try:
+            path,v,title,desc=media(args.media,campaign,lang)
+            check_intake(lang,campaign)
+            check_intake(lang,"direct")
+            emit(market=market,campaign=campaign,media_sha256=v["sha256"],intake="OPEN",media="VERIFIED")
+            candidates.append((campaign,path,v,title,desc))
+        except Exception as exc:
+            emit(market=market,campaign=campaign,status=safe_error(exc))
+    service,playlist=api(market,expected)
+    items=inventory(service,playlist,expected)
+    state,_=read_ledger()
+    reconcile(service,expected,state["records"],items,write)
+    state,_=read_ledger()
+    blockers=[]
+    if os.environ.get("SURVEY_RELEASE_VERIFIED")!="true": blockers.append("RELEASE_EVIDENCE")
+    if os.environ.get("SURVEY_YOUTUBE_AUTO_ENABLED_"+market.upper())!="true": blockers.append("MARKET_ENABLE")
+    if os.environ.get("SURVEY_YOUTUBE_OAUTH_PRODUCTION_"+market.upper())!="true": blockers.append("OAUTH_PRODUCTION_EVIDENCE")
+    # QR and exact per-asset intake checked above; channel-profile link confirmation
+    # is intentionally a separate owner-verified requirement.
+    if os.environ.get("SURVEY_YOUTUBE_PROFILE_LINK_VERIFIED_"+market.upper())!="true": blockers.append("PROFILE_LINK_EVIDENCE")
+    selected=None
+    recent=any(not stamp(x["snippet"].get("publishedAt")) or now()-stamp(x["snippet"].get("publishedAt"))<timedelta(days=1) for x in items)
+    if recent: blockers.append("CHANNEL_DAILY_CAP")
+    for campaign,path,v,title,desc in candidates:
+        k=key_for(expected,v["sha256"])
+        reason=policy(state["records"],expected,v["sha256"],k,now())
+        if any(marker(k) in x["snippet"].get("description","") or v["survey_url"] in x["snippet"].get("description","") or x["snippet"].get("title")==title for x in items):
+            reason="NATIVE_DUPLICATE"
+        if reason:
+            emit(market=market,campaign=campaign,status=reason)
+            continue
+        if selected is None: selected=(campaign,path,v,title,desc,k)
+    emit(market=market,channel_id=expected,uploads_scanned=len(items),mode=args.mode,blockers=blockers,selected=selected[0] if selected else None,write_performed=False)
+    if not selected: return
+    if not write or blockers: return
+    campaign,path,v,title,desc,k=selected
+    body=body_for(title,desc,lang,k)
+    record={"idempotency_key_sha256":k,"campaign_id":campaign,"market":market.upper(),"language":lang,"platform":"youtube","account_id":expected,"video_sha256":v["sha256"],"status":"RESERVED","reserved_at":now().isoformat(),"updated_at":now().isoformat(),"run_id":RUN_ID}
+    reserve(record)
+    try:
+        check_intake(lang,campaign);check_intake(lang,"direct")
+    except Exception:
+        update(k,expected,{"RESERVED"},status="ABORTED_BEFORE_POST",failure_code="INTAKE_RECHECK")
+        raise
+    try:
+        # No retry of an uncertain insert. Reserve first, then retain the returned ID.
+        request=service.videos().insert(part="snippet,status",body=body,media_body=MediaFileUpload(str(path),mimetype="video/mp4",resumable=True,chunksize=8*1024*1024))
+        response=None
+        while response is None:
+            _,response=request.next_chunk(num_retries=0)
+        vid=response.get("id","")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{11}",vid): hold("UPLOAD_ID_UNKNOWN")
+    except Exception as exc:
+        update(k,expected,{"RESERVED"},status="SUBMISSION_UNKNOWN",failure_code=safe_error(exc))
+        raise
+    update(k,expected,{"RESERVED"},status="CREATED",platform_post_id=vid,post_status="submitted",social_post_created=True,media_upload_performed=True)
+    emit(market=market,campaign=campaign,video_id=vid,status="CREATED")
+    for _ in range(12):
+        result=identify(service,expected,vid)
+        if result["public_url_verified"]:
+            update(k,expected,{"CREATED"},status="PUBLISHED",published_url=result["url"],published_url_verified=True,published_at=result.get("published_at") or now().isoformat(),post_status="public_api_and_oembed_confirmed",public_counts=result["public_counts"],metrics_at=result["metrics_at"],api_result={i:result[i] for i in ("privacy","upload_status","processing")})
+            emit(market=market,campaign=campaign,status="PUBLISHED",**result)
+            return
+        if result["processing"] in {"failed","terminated"} or result["upload_status"] in {"failed","rejected","deleted"}: break
+        time.sleep(15)
+    emit(market=market,campaign=campaign,status="CREATED_RECONCILE_REQUIRED",**result)
+
+class Tests(unittest.TestCase):
+    def test_key_scope(self):
+        self.assertNotEqual(key_for("a","x"),key_for("b","x"))
+    def test_duplicate_and_cap(self):
+        t=now(); k=key_for("a","x"); r={"platform":"youtube","account_id":"a","status":"PUBLISHED","video_sha256":"x","idempotency_key_sha256":k,"published_at":t.isoformat()}
+        self.assertEqual(policy([r],"a","x",k,t),"DUPLICATE")
+        self.assertEqual(policy([r],"a","y","new",t),"DAILY_CAP")
+        self.assertIsNone(policy([r],"b","x",k,t))
+        self.assertIsNone(policy([r],"a","y","new",t+timedelta(days=2)))
+    def test_uncertain(self):
+        r={"platform":"youtube","account_id":"a","status":"RESERVED"}
+        self.assertEqual(policy([r],"a","x","k",now()),"UNRESOLVED_PRIOR_SUBMISSION")
+    def test_metadata(self):
+        b=body_for("title","description","en","k")
+        self.assertTrue(b["status"]["containsSyntheticMedia"])
+        self.assertEqual(b["status"]["privacyStatus"],"public")
+        self.assertIn(marker("k"),b["snippet"]["description"])
+        with self.assertRaises(RuntimeError): body_for("<bad>","d","ja","k")
+    def test_namespace(self):
+        self.assertEqual(lane("jp"),(JP_CHANNEL,"ja"))
+        self.assertNotIn(lane("us")[0],DENY|{JP_CHANNEL})
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser()
+    p.add_argument("--market",choices=["jp","us"])
+    p.add_argument("--mode",choices=["plan","publish"],default="plan")
+    p.add_argument("--media",type=Path,default=Path("survey-media"))
+    p.add_argument("--self-test",action="store_true")
+    args=p.parse_args()
+    if args.self_test:
+        unittest.main(argv=[sys.argv[0]])
+    if not args.market: p.error("--market is required")
+    try:
+        run(args)
+    except Exception as exc:
+        emit(market=args.market,status=safe_error(exc))
+        raise SystemExit(2) from None
