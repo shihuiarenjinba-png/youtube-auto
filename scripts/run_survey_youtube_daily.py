@@ -20,10 +20,9 @@ PRIVACY="https://namidata-lab-public.lingering-salad-74bc.workers.dev/legal/disc
 HASHES={
     "jp-female":"3f0a3d8938b502c15b76997c1bcde02aa4bbb9ce6120fc84444d15f60daf7deb",
     "jp-male":"f8c8576c564d2b69f69d0295cd930803e161c06c767977a521da2e574ab26441",
-    "en-female":"5c7130f8627b4588cd5dc510834ddc545b0a42d304983db2f7d58558de02d56d"
+    "en-female":"5c7130f8627b4588cd5dc510834ddc545b0a42d304983db2f7d58558de02d56d",
+    "en-male":"4430322d7273ca054388b4112171755f3e89a752fda5127787d9e43ef181ff51"
 }
-# English male hash must come from the pinned manifest and independent reviewed hash.
-# Until the exact hash is verified against the original artifact, hold that asset.
 JP_CHANNEL="UC4n0nR7IBwN1KKr9T32RP_w"
 DENY={"UCCuMoJvZvdeUTdLaZR5tzPw","UCeyLvckqiM7eYMgKOAh_OkA"}
 UPLOAD_SCOPES={"https://www.googleapis.com/auth/"+s for s in ("youtube.upload","youtube","youtube.force-ssl","youtubepartner")}
@@ -81,6 +80,10 @@ def check_intake(language, campaign):
 
 
 def emit(**data):
+    if "public_counts" in data:
+        with open("survey-youtube-metrics-"+os.environ.get("SURVEY_MARKET","local")+".jsonl","a",encoding="utf-8") as f:
+            f.write(json.dumps(data,ensure_ascii=False,sort_keys=True)+"\n")
+        data=dict(data);data.pop("public_counts",None)
     print(json.dumps(data,ensure_ascii=False,sort_keys=True),flush=True)
 
 def now():
@@ -293,10 +296,10 @@ def reconcile(service,channel,records,items,write):
             result=identify(service,channel,vid)
             emit(channel_id=channel,campaign=r.get("campaign_id"),**result)
             if write and result["public_url_verified"]:
-                update(key,channel,UNCERTAIN|{"PUBLISHED"},status="PUBLISHED",platform_post_id=vid,published_url=result["url"],published_url_verified=True,published_at=result.get("published_at") or r.get("published_at") or now().isoformat(),post_status="public_api_and_oembed_confirmed",public_counts=result["public_counts"],metrics_at=result["metrics_at"],api_result={k:result[k] for k in ("privacy","upload_status","processing")})
+                update(key,channel,UNCERTAIN|{"PUBLISHED"},status="PUBLISHED",platform_post_id=vid,published_url=result["url"],published_url_verified=True,published_at=result.get("published_at") or r.get("published_at") or now().isoformat(),post_status="public_api_and_oembed_confirmed",api_result={k:result[k] for k in ("privacy","upload_status","processing")})
             elif write and r.get("status")=="PUBLISHED":
                 # Preserve history but never claim a new public verification.
-                update(key,channel,{"PUBLISHED"},published_url_verified=False,post_status="public_recheck_failed",public_counts={},metrics_at=None)
+                update(key,channel,{"PUBLISHED"},published_url_verified=False,post_status="public_recheck_failed")
         except Exception as exc:
             emit(status="RECONCILE_FAILED",reason=safe_error(exc),campaign=r.get("campaign_id"))
 
@@ -370,7 +373,7 @@ def run(args):
     for _ in range(12):
         result=identify(service,expected,vid)
         if result["public_url_verified"]:
-            update(k,expected,{"CREATED"},status="PUBLISHED",published_url=result["url"],published_url_verified=True,published_at=result.get("published_at") or now().isoformat(),post_status="public_api_and_oembed_confirmed",public_counts=result["public_counts"],metrics_at=result["metrics_at"],api_result={i:result[i] for i in ("privacy","upload_status","processing")})
+            update(k,expected,{"CREATED"},status="PUBLISHED",published_url=result["url"],published_url_verified=True,published_at=result.get("published_at") or now().isoformat(),post_status="public_api_and_oembed_confirmed",api_result={i:result[i] for i in ("privacy","upload_status","processing")})
             emit(market=market,campaign=campaign,status="PUBLISHED",**result)
             return
         if result["processing"] in {"failed","terminated"} or result["upload_status"] in {"failed","rejected","deleted"}: break
