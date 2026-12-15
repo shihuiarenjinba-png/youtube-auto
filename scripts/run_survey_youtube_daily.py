@@ -79,6 +79,28 @@ def check_intake(language, campaign):
 
 
 
+
+def contact_check():
+    # A successful HTTP response alone is not evidence of a suitable survey
+    # contact. Known purchase-only form is explicitly held; owner review is
+    # still required even if this heuristic does not identify a mismatch.
+    try:
+        r=requests.get(PRIVACY,timeout=20,allow_redirects=False)
+        if r.status_code!=200:
+            return "CONTACT_HTTP_"+str(r.status_code)
+        if purchase_only(r.text[:500000]):
+            return "CONTACT_PURCHASE_ONLY"
+        return None
+    except requests.RequestException:
+        return "CONTACT_UNREACHABLE"
+
+def purchase_only(content):
+    t=html.unescape(content).lower()
+    return any(s in t for s in ("precontract","considering a purchase","購入を検討","購入前の情報開示","pre-contract"))
+
+def write_allowed(ref,event,mode):
+    return ref=="main" and event in {"schedule","workflow_dispatch"} and mode=="publish"
+
 def emit(**data):
     if "public_counts" in data:
         with open("survey-youtube-metrics-"+os.environ.get("SURVEY_MARKET","local")+".jsonl","a",encoding="utf-8") as f:
@@ -308,8 +330,10 @@ def run(args):
     if os.environ.get("GITHUB_REPOSITORY")!=REPO: hold("REPOSITORY")
     event=os.environ.get("GITHUB_EVENT_NAME")
     ref=os.environ.get("GITHUB_REF_NAME")
-    write=ref=="main" and event in {"schedule","workflow_dispatch"} and args.mode=="publish"
+    write=write_allowed(ref,event,args.mode)
     expected,lang=lane(market)
+    contact_blocker=contact_check()
+    emit(market=market,contact_check=contact_blocker or "HTTP_OK_OWNER_REVIEW_REQUIRED")
     prefix="jp" if market=="jp" else "en"
     candidates=[]
     for campaign in (prefix+"-female",prefix+"-male"):
@@ -326,7 +350,7 @@ def run(args):
     state,_=read_ledger()
     reconcile(service,expected,state["records"],items,write)
     state,_=read_ledger()
-    blockers=[]
+    blockers=[contact_blocker] if contact_blocker else []
     if os.environ.get("SURVEY_RELEASE_VERIFIED")!="true": blockers.append("RELEASE_EVIDENCE")
     if os.environ.get("SURVEY_YOUTUBE_AUTO_ENABLED_"+market.upper())!="true": blockers.append("MARKET_ENABLE")
     if os.environ.get("SURVEY_YOUTUBE_OAUTH_PRODUCTION_"+market.upper())!="true": blockers.append("OAUTH_PRODUCTION_EVIDENCE")
@@ -354,6 +378,8 @@ def run(args):
     reserve(record)
     try:
         check_intake(lang,campaign);check_intake(lang,"direct")
+        reason=contact_check()
+        if reason: hold(reason)
     except Exception:
         update(k,expected,{"RESERVED"},status="ABORTED_BEFORE_POST",failure_code="INTAKE_RECHECK")
         raise
@@ -398,6 +424,16 @@ class Tests(unittest.TestCase):
         self.assertEqual(b["status"]["privacyStatus"],"public")
         self.assertIn(marker("k"),b["snippet"]["description"])
         with self.assertRaises(RuntimeError): body_for("<bad>","d","ja","k")
+    def test_contact_purchase_only(self):
+        self.assertTrue(purchase_only("Use this form if you are considering a purchase"))
+        self.assertTrue(purchase_only('name="preContract"'))
+        self.assertFalse(purchase_only("General survey questions"))
+    def test_write_gate(self):
+        self.assertFalse(write_allowed("main","push","publish"))
+        self.assertFalse(write_allowed("codex/test","workflow_dispatch","publish"))
+        self.assertFalse(write_allowed("main","workflow_dispatch","plan"))
+        self.assertTrue(write_allowed("main","schedule","publish"))
+        self.assertTrue(write_allowed("main","workflow_dispatch","publish"))
     def test_namespace(self):
         self.assertEqual(lane("jp"),(JP_CHANNEL,"ja"))
         self.assertNotIn(lane("us")[0],DENY|{JP_CHANNEL})
