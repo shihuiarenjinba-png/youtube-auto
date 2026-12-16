@@ -1,7 +1,7 @@
 name: Survey YouTube daily JP-US (guarded)
 on:
   push:
-    branches: [codex/survey-youtube-daily-20261215, main]
+    branches: [codex/survey-youtube-daily-20261215, codex/survey-youtube-diagnostics-20261216, main]
     paths: ['.github/workflows/survey-youtube-daily.yml', 'scripts/run_survey_youtube_daily.py', 'config/account_namespaces.json']
   workflow_dispatch:
     inputs:
@@ -84,6 +84,14 @@ jobs:
           AD_YOUTUBE_CLIENT_SECRET_US: ${{ matrix.market == 'us' && secrets.AD_YOUTUBE_CLIENT_SECRET_US || '' }}
           AD_YOUTUBE_REFRESH_TOKEN_US: ${{ matrix.market == 'us' && secrets.AD_YOUTUBE_REFRESH_TOKEN_US || '' }}
         run: python scripts/run_survey_youtube_daily.py --market "$SURVEY_MARKET" --mode "$MODE" --media survey-media
+      - name: Preserve bounded hold diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: survey-youtube-diagnostics-${{ matrix.market }}-${{ github.run_id }}
+          path: survey-youtube-diagnostics-${{ matrix.market }}.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Preserve public metric snapshot, not credentials or private analytics
         if: always()
         uses: actions/upload-artifact@v4

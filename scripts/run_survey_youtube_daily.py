@@ -107,6 +107,24 @@ def emit(**data):
             f.write(json.dumps(data,ensure_ascii=False,sort_keys=True)+"\n")
         data=dict(data);data.pop("public_counts",None)
     print(json.dumps(data,ensure_ascii=False,sort_keys=True),flush=True)
+    # Persist only bounded diagnostic fields, never raw exceptions or credentials.
+    diagnostic = diagnostic_record(data)
+    if diagnostic:
+        market = os.environ.get("SURVEY_MARKET", "local")
+        if market not in {"jp", "us", "local"}: market = "local"
+        with open("survey-youtube-diagnostics-"+market+".jsonl","a",encoding="utf-8") as f:
+            f.write(json.dumps(diagnostic,sort_keys=True)+"\n")
+
+def diagnostic_record(data):
+    allowed = {"market","status","contact_check","blockers","candidate_errors","skipped","missing_secret_names","oauth_error","oauth_http","mode","write_performed"}
+    result = {}
+    for key in allowed & data.keys():
+        value = data[key]
+        values = value if isinstance(value,list) else [value]
+        if all(isinstance(v,(bool,int)) or (isinstance(v,str) and re.fullmatch(r"[A-Za-z0-9_]{1,100}",v)) for v in values):
+            result[key] = value
+    return result if any(k in result for k in ("status","contact_check","blockers","missing_secret_names","oauth_error")) else {}
+
 
 def now():
     return datetime.now(timezone.utc)
@@ -422,6 +440,11 @@ def run(args):
     emit(market=market,campaign=campaign,status="CREATED_RECONCILE_REQUIRED",**result)
 
 class Tests(unittest.TestCase):
+    def test_diagnostic_record(self):
+        self.assertEqual(diagnostic_record({'market':'us','status':'HOLD_OAUTH_SECRETS_MISSING','access_token':'secret','public_counts':{'viewCount':1}}), {'market':'us','status':'HOLD_OAUTH_SECRETS_MISSING'})
+        self.assertEqual(diagnostic_record({'status':'unsafe raw error / token'}), {})
+        self.assertEqual(diagnostic_record({'blockers':['RELEASE_EVIDENCE']}), {'blockers':['RELEASE_EVIDENCE']})
+
     def test_selection_outcome(self):
         self.assertEqual(selection_outcome(None, ["HOLD_MEDIA_HASH"], [], [], True), "HOLD_MEDIA_OR_INTAKE")
         self.assertEqual(selection_outcome(None, [], ["DUPLICATE", "NATIVE_DUPLICATE"], [], True), "NO_NEW_CANDIDATE")
