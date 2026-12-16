@@ -208,8 +208,10 @@ def inventory(service,playlist,channel):
     hold("INVENTORY_INCOMPLETE")
 
 def stamp(s):
-    try: return datetime.fromisoformat(s.replace("Z","+00:00"))
-    except (AttributeError,ValueError): return None
+    try:
+        parsed = datetime.fromisoformat(s.replace("Z","+00:00"))
+        return parsed if parsed.utcoffset() is not None else None
+    except (AttributeError,ValueError,TypeError): return None
 
 def key_for(channel,sha):
     # Same identity formula as the legacy Japanese uploader.
@@ -461,6 +463,13 @@ class Tests(unittest.TestCase):
         self.assertEqual(policy([r],"a","y","new",t),"DAILY_CAP")
         self.assertIsNone(policy([r],"b","x",k,t))
         self.assertIsNone(policy([r],"a","y","new",t+timedelta(days=2)))
+    def test_naive_timestamp_fails_closed(self):
+        self.assertIsNone(stamp("2026-12-16T09:17:00"))
+        self.assertIsNone(stamp("2026-12-16"))
+        self.assertIsNotNone(stamp("2026-12-16T09:17:00+09:00"))
+        r={"platform":"youtube","account_id":"a","status":"PUBLISHED","published_at":"2026-12-16T09:17:00"}
+        self.assertEqual(policy([r],"a","y","new",now()),"DAILY_CAP")
+
     def test_uncertain(self):
         r={"platform":"youtube","account_id":"a","status":"RESERVED"}
         self.assertEqual(policy([r],"a","x","k",now()),"UNRESOLVED_PRIOR_SUBMISSION")
