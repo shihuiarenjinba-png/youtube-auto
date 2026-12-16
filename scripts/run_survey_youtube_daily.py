@@ -325,6 +325,15 @@ def reconcile(service,channel,records,items,write):
         except Exception as exc:
             emit(status="RECONCILE_FAILED",reason=safe_error(exc),campaign=r.get("campaign_id"))
 
+def selection_outcome(selected, errors, skipped, blockers, write):
+    if errors:
+        return "HOLD_MEDIA_OR_INTAKE"
+    if not selected:
+        return "NO_NEW_CANDIDATE" if skipped and all(x in {"DUPLICATE","NATIVE_DUPLICATE"} for x in skipped) else "HOLD_NO_CANDIDATE"
+    if blockers:
+        return "HOLD_RELEASE"
+    return "READY" if write else "PLAN_READY"
+
 def run(args):
     market=args.market
     if os.environ.get("GITHUB_REPOSITORY")!=REPO: hold("REPOSITORY")
@@ -336,6 +345,7 @@ def run(args):
     emit(market=market,contact_check=contact_blocker or "HTTP_OK_OWNER_REVIEW_REQUIRED")
     prefix="jp" if market=="jp" else "en"
     candidates=[]
+    candidate_errors=[]
     for campaign in (prefix+"-female",prefix+"-male"):
         try:
             path,v,title,desc=media(args.media,campaign,lang)
@@ -344,6 +354,7 @@ def run(args):
             emit(market=market,campaign=campaign,media_sha256=v["sha256"],intake="OPEN",media="VERIFIED")
             candidates.append((campaign,path,v,title,desc))
         except Exception as exc:
+            candidate_errors.append(safe_error(exc))
             emit(market=market,campaign=campaign,status=safe_error(exc))
     service,playlist=api(market,expected)
     items=inventory(service,playlist,expected)
@@ -358,6 +369,7 @@ def run(args):
     # is intentionally a separate owner-verified requirement.
     if os.environ.get("SURVEY_YOUTUBE_PROFILE_LINK_VERIFIED_"+market.upper())!="true": blockers.append("PROFILE_LINK_EVIDENCE")
     selected=None
+    skipped=[]
     recent=any(not stamp(x["snippet"].get("publishedAt")) or now()-stamp(x["snippet"].get("publishedAt"))<timedelta(days=1) for x in items)
     if recent: blockers.append("CHANNEL_DAILY_CAP")
     for campaign,path,v,title,desc in candidates:
@@ -366,12 +378,15 @@ def run(args):
         if any(marker(k) in x["snippet"].get("description","") or v["survey_url"] in x["snippet"].get("description","") or x["snippet"].get("title")==title for x in items):
             reason="NATIVE_DUPLICATE"
         if reason:
+            skipped.append(reason)
             emit(market=market,campaign=campaign,status=reason)
             continue
         if selected is None: selected=(campaign,path,v,title,desc,k)
     emit(market=market,channel_id=expected,uploads_scanned=len(items),mode=args.mode,blockers=blockers,selected=selected[0] if selected else None,write_performed=False)
-    if not selected: return
-    if not write or blockers: return
+    outcome=selection_outcome(selected, candidate_errors, skipped, blockers, write)
+    if outcome != "READY":
+        emit(market=market,status=outcome,candidate_errors=candidate_errors,skipped=skipped,blockers=blockers)
+        return
     campaign,path,v,title,desc,k=selected
     body=body_for(title,desc,lang,k)
     record={"idempotency_key_sha256":k,"campaign_id":campaign,"market":market.upper(),"language":lang,"platform":"youtube","account_id":expected,"video_sha256":v["sha256"],"status":"RESERVED","reserved_at":now().isoformat(),"updated_at":now().isoformat(),"run_id":RUN_ID}
@@ -407,6 +422,14 @@ def run(args):
     emit(market=market,campaign=campaign,status="CREATED_RECONCILE_REQUIRED",**result)
 
 class Tests(unittest.TestCase):
+    def test_selection_outcome(self):
+        self.assertEqual(selection_outcome(None, ["HOLD_MEDIA_HASH"], [], [], True), "HOLD_MEDIA_OR_INTAKE")
+        self.assertEqual(selection_outcome(None, [], ["DUPLICATE", "NATIVE_DUPLICATE"], [], True), "NO_NEW_CANDIDATE")
+        self.assertEqual(selection_outcome(None, [], ["UNRESOLVED_PRIOR_SUBMISSION"], [], True), "HOLD_NO_CANDIDATE")
+        self.assertEqual(selection_outcome(True, [], [], ["RELEASE_EVIDENCE"], True), "HOLD_RELEASE")
+        self.assertEqual(selection_outcome(True, [], [], [], False), "PLAN_READY")
+        self.assertEqual(selection_outcome(True, [], [], [], True), "READY")
+
     def test_key_scope(self):
         self.assertNotEqual(key_for("a","x"),key_for("b","x"))
     def test_duplicate_and_cap(self):
