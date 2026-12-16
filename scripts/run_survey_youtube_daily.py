@@ -304,11 +304,13 @@ def update(key,channel,expected,**data):
         matches[0].update(data,updated_at=now().isoformat(),last_reconciled_at=now().isoformat(),last_run_id=RUN_ID)
     mutate(change)
 
-def identify(service,channel,vid):
+def identify(service,channel,vid,key):
     if not re.fullmatch(r"[A-Za-z0-9_-]{11}",vid): hold("VIDEO_ID")
     items=service.videos().list(part="snippet,status,processingDetails,statistics",id=vid).execute(num_retries=0).get("items",[])
     if len(items)!=1 or items[0]["snippet"]["channelId"]!=channel: hold("VIDEO_IDENTITY")
-    x=items[0]; s=x["status"]; p=x.get("processingDetails",{}).get("processingStatus")
+    x=items[0]
+    if marker(key) not in x["snippet"].get("description","").splitlines(): hold("VIDEO_ASSET_IDENTITY")
+    s=x["status"]; p=x.get("processingDetails",{}).get("processingStatus")
     url="https://www.youtube.com/watch?v="+vid
     ready=s.get("privacyStatus")=="public" and s.get("uploadStatus")=="processed" and p=="succeeded"
     public_url=False
@@ -335,10 +337,12 @@ def reconcile(service,channel,records,items,write):
                 emit(status="HOLD_UNCERTAIN_ID",market=r.get("market"),campaign=r.get("campaign_id"));continue
             vid=matches[0]
         try:
-            result=identify(service,channel,vid)
+            result=identify(service,channel,vid,key)
             emit(channel_id=channel,campaign=r.get("campaign_id"),**result)
             if write and result["public_url_verified"]:
                 update(key,channel,UNCERTAIN|{"PUBLISHED"},status="PUBLISHED",platform_post_id=vid,published_url=result["url"],published_url_verified=True,published_at=result.get("published_at") or r.get("published_at") or now().isoformat(),post_status="public_api_and_oembed_confirmed",api_result={k:result[k] for k in ("privacy","upload_status","processing")})
+            elif write and not r.get("platform_post_id") and r.get("status") in UNCERTAIN:
+                update(key,channel,UNCERTAIN,status="CREATED",platform_post_id=vid,post_status="recovered_pending_verification")
             elif write and r.get("status")=="PUBLISHED":
                 # Preserve history but never claim a new public verification.
                 update(key,channel,{"PUBLISHED"},published_url_verified=False,post_status="public_recheck_failed")
@@ -432,7 +436,7 @@ def run(args):
     update(k,expected,{"RESERVED"},status="CREATED",platform_post_id=vid,post_status="submitted",social_post_created=True,media_upload_performed=True)
     emit(market=market,campaign=campaign,video_id=vid,status="CREATED")
     for _ in range(12):
-        result=identify(service,expected,vid)
+        result=identify(service,expected,vid,k)
         if result["public_url_verified"]:
             update(k,expected,{"CREATED"},status="PUBLISHED",published_url=result["url"],published_url_verified=True,published_at=result.get("published_at") or now().isoformat(),post_status="public_api_and_oembed_confirmed",api_result={i:result[i] for i in ("privacy","upload_status","processing")})
             emit(market=market,campaign=campaign,status="PUBLISHED",**result)
@@ -442,6 +446,22 @@ def run(args):
     emit(market=market,campaign=campaign,status="CREATED_RECONCILE_REQUIRED",**result)
 
 class Tests(unittest.TestCase):
+    def test_recovery_identity(self):
+        from unittest.mock import Mock, patch
+        service=Mock()
+        service.videos.return_value.list.return_value.execute.return_value={"items":[{"snippet":{"channelId":"a","description":"wrong"},"status":{}}]}
+        with self.assertRaisesRegex(RuntimeError,"HOLD_VIDEO_ASSET_IDENTITY"):
+            identify(service,"a","abcdefghijk","k")
+        service.videos.return_value.list.return_value.execute.return_value["items"][0]["snippet"]["description"]=marker("k")
+        row={"platform":"youtube","account_id":"a","status":"RESERVED","idempotency_key_sha256":"k"}
+        items=[{"id":"abcdefghijk","snippet":{"description":marker("k")}}]
+        with patch(__name__+".update") as save, patch(__name__+".emit"):
+            reconcile(service,"a",[row],items,False)
+            save.assert_not_called()
+            reconcile(service,"a",[row],items,True)
+            save.assert_called_once_with("k","a",UNCERTAIN,status="CREATED",platform_post_id="abcdefghijk",post_status="recovered_pending_verification")
+        self.assertEqual(policy([row],"a","x","k",now()),"UNRESOLVED_PRIOR_SUBMISSION")
+
     def test_diagnostic_record(self):
         self.assertEqual(diagnostic_record({'market':'us','status':'HOLD_OAUTH_SECRETS_MISSING','access_token':'secret','public_counts':{'viewCount':1}}), {'market':'us','status':'HOLD_OAUTH_SECRETS_MISSING'})
         self.assertEqual(diagnostic_record({'status':'unsafe raw error / token'}), {})
