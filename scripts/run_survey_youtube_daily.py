@@ -277,6 +277,14 @@ def mutate(fn):
             if observed==state: return
             hold("LEDGER_WRITE_UNCERTAIN")
         if r.status_code==200: return
+        if 500 <= r.status_code <= 599:
+            # Server errors can arrive after the write was committed.
+            try:
+                observed,_=read_ledger()
+            except Exception:
+                hold("LEDGER_WRITE_UNCERTAIN")
+            if observed==state: return
+            hold("LEDGER_WRITE_UNCERTAIN")
         if r.status_code!=409: hold("LEDGER_WRITE")
         time.sleep(2)
     hold("LEDGER_CONFLICT")
@@ -464,6 +472,24 @@ class Tests(unittest.TestCase):
                 observed=(intended,"new") if outcome=="match" else ({"schema_version":1,"records":[]},"old")
                 if outcome=="unreadable": observed=RuntimeError("read failed")
                 with self.subTest(error=error.__name__,outcome=outcome), patch(__name__+".read_ledger",side_effect=[(before,"old"),observed]) as read, patch(__name__+".gh",side_effect=error("lost response")) as put:
+                    change=lambda rows: rows.append({"status":"RESERVED"})
+                    if outcome=="match":
+                        mutate(change)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError,"HOLD_LEDGER_WRITE_UNCERTAIN"):
+                            mutate(change)
+                    self.assertEqual(put.call_count,1)
+                    self.assertEqual(read.call_count,2)
+
+    def test_server_error_ledger_write(self):
+        from unittest.mock import Mock, patch
+        for status in (500, 502, 503, 504):
+            for outcome in ("match", "mismatch", "unreadable"):
+                before={"schema_version":1,"records":[]}
+                intended={"schema_version":1,"records":[{"status":"RESERVED"}]}
+                observed=(intended,"new") if outcome=="match" else ({"schema_version":1,"records":[]},"old")
+                if outcome=="unreadable": observed=RuntimeError("read failed")
+                with self.subTest(status=status,outcome=outcome), patch(__name__+".read_ledger",side_effect=[(before,"old"),observed]) as read, patch(__name__+".gh",return_value=Mock(status_code=status)) as put:
                     change=lambda rows: rows.append({"status":"RESERVED"})
                     if outcome=="match":
                         mutate(change)
