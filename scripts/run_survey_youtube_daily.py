@@ -416,7 +416,7 @@ def run(args):
     for campaign,path,v,title,desc in candidates:
         k=key_for(expected,v["sha256"])
         reason=policy(state["records"],expected,v["sha256"],k,now())
-        if any(marker(k) in x["snippet"].get("description","") or v["survey_url"] in x["snippet"].get("description","") or x["snippet"].get("title")==title for x in items):
+        if not reason and any(marker(k) in x["snippet"].get("description","") or v["survey_url"] in x["snippet"].get("description","") or x["snippet"].get("title")==title for x in items):
             reason="NATIVE_DUPLICATE"
         if reason:
             skipped.append(reason)
