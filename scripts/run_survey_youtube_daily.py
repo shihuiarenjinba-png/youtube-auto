@@ -416,7 +416,7 @@ def run(args):
     for campaign,path,v,title,desc in candidates:
         k=key_for(expected,v["sha256"])
         reason=policy(state["records"],expected,v["sha256"],k,now())
-        if any(marker(k) in x["snippet"].get("description","") or v["survey_url"] in x["snippet"].get("description","") or x["snippet"].get("title")==title for x in items):
+        if not reason and any(marker(k) in x["snippet"].get("description","") or v["survey_url"] in x["snippet"].get("description","") or x["snippet"].get("title")==title for x in items):
             reason="NATIVE_DUPLICATE"
         if reason:
             skipped.append(reason)
@@ -527,6 +527,29 @@ class Tests(unittest.TestCase):
         self.assertEqual(selection_outcome(True, [], [], ["RELEASE_EVIDENCE"], True), "HOLD_RELEASE")
         self.assertEqual(selection_outcome(True, [], [], [], False), "PLAN_READY")
         self.assertEqual(selection_outcome(True, [], [], [], True), "READY")
+
+    def test_native_duplicate_preserves_prior_hold(self):
+        from unittest.mock import patch, Mock
+        from contextlib import ExitStack
+        from types import SimpleNamespace
+        channel="test-channel"
+        asset={"sha256":"x","survey_url":"https://example.invalid/survey"}
+        item={"snippet":{"description":asset["survey_url"],"title":"title","publishedAt":(now()-timedelta(days=2)).isoformat()}}
+        row={"platform":"youtube","account_id":channel,"status":"RESERVED"}
+        for rows, native, expected in (
+            ([row], [item], "HOLD_NO_CANDIDATE"),
+            ([], [item], "NO_NEW_CANDIDATE"),
+            ([], [], "PLAN_READY"),
+        ):
+            with self.subTest(expected=expected), ExitStack() as stack:
+                stack.enter_context(patch.dict(os.environ, {"GITHUB_REPOSITORY":REPO,"GITHUB_REF_NAME":"main","GITHUB_EVENT_NAME":"workflow_dispatch","SURVEY_RELEASE_VERIFIED":"true","SURVEY_YOUTUBE_AUTO_ENABLED_JP":"true","SURVEY_YOUTUBE_OAUTH_PRODUCTION_JP":"true","SURVEY_YOUTUBE_PROFILE_LINK_VERIFIED_JP":"true"}))
+                for name, value in {"lane":(channel,"ja"),"contact_check":None,"media":(Path("unused"),asset,"title","desc"),"check_intake":None,"api":(Mock(),"playlist"),"inventory":native,"read_ledger":({"records":rows},"sha"),"reconcile":None}.items():
+                    stack.enter_context(patch(__name__+"."+name,return_value=value))
+                emit_mock=stack.enter_context(patch(__name__+".emit"))
+                reserve_mock=stack.enter_context(patch(__name__+".reserve"))
+                run(SimpleNamespace(market="jp",mode="plan",media=Path("unused")))
+                self.assertEqual(emit_mock.call_args.kwargs["status"],expected)
+                reserve_mock.assert_not_called()
 
     def test_key_scope(self):
         self.assertNotEqual(key_for("a","x"),key_for("b","x"))
