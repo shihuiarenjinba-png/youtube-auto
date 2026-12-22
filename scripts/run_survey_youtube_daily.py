@@ -200,7 +200,7 @@ def inventory(service,playlist,channel):
         ids=[x["contentDetails"]["videoId"] for x in data.get("items",[])]
         if ids:
             items=service.videos().list(part="snippet,status",id=",".join(ids)).execute(num_retries=0).get("items",[])
-            if len(items)!=len(ids) or any(x["snippet"]["channelId"]!=channel for x in items):
+            if len(items)!=len(ids) or len(set(ids))!=len(ids) or {x.get("id") for x in items}!=set(ids) or any(x["snippet"]["channelId"]!=channel for x in items):
                 hold("INVENTORY_INCOMPLETE")
             result.extend(items)
         page=data.get("nextPageToken")
@@ -324,7 +324,7 @@ def update(key,channel,expected,**data):
 def identify(service,channel,vid,key):
     if not re.fullmatch(r"[A-Za-z0-9_-]{11}",vid): hold("VIDEO_ID")
     items=service.videos().list(part="snippet,status,processingDetails,statistics",id=vid).execute(num_retries=0).get("items",[])
-    if len(items)!=1 or items[0]["snippet"]["channelId"]!=channel: hold("VIDEO_IDENTITY")
+    if len(items)!=1 or items[0].get("id")!=vid or items[0]["snippet"]["channelId"]!=channel: hold("VIDEO_IDENTITY")
     x=items[0]
     if marker(key) not in x["snippet"].get("description","").splitlines(): hold("VIDEO_ASSET_IDENTITY")
     s=x["status"]; p=x.get("processingDetails",{}).get("processingStatus")
@@ -502,7 +502,7 @@ class Tests(unittest.TestCase):
     def test_recovery_identity(self):
         from unittest.mock import Mock, patch
         service=Mock()
-        service.videos.return_value.list.return_value.execute.return_value={"items":[{"snippet":{"channelId":"a","description":"wrong"},"status":{}}]}
+        service.videos.return_value.list.return_value.execute.return_value={"items":[{"id":"abcdefghijk","snippet":{"channelId":"a","description":"wrong"},"status":{}}]}
         with self.assertRaisesRegex(RuntimeError,"HOLD_VIDEO_ASSET_IDENTITY"):
             identify(service,"a","abcdefghijk","k")
         service.videos.return_value.list.return_value.execute.return_value["items"][0]["snippet"]["description"]=marker("k")
@@ -514,6 +514,16 @@ class Tests(unittest.TestCase):
             reconcile(service,"a",[row],items,True)
             save.assert_called_once_with("k","a",UNCERTAIN,status="CREATED",platform_post_id="abcdefghijk",post_status="recovered_pending_verification")
         self.assertEqual(policy([row],"a","x","k",now()),"UNRESOLVED_PRIOR_SUBMISSION")
+
+    def test_response_video_id_mismatch(self):
+        from unittest.mock import Mock
+        service=Mock()
+        service.videos.return_value.list.return_value.execute.return_value={"items":[{"id":"zzzzzzzzzzz","snippet":{"channelId":"a","description":marker("k")},"status":{}}]}
+        with self.assertRaisesRegex(RuntimeError,"HOLD_VIDEO_IDENTITY"):
+            identify(service,"a","abcdefghijk","k")
+        service.playlistItems.return_value.list.return_value.execute.return_value={"items":[{"contentDetails":{"videoId":"abcdefghijk"}}]}
+        with self.assertRaisesRegex(RuntimeError,"HOLD_INVENTORY_INCOMPLETE"):
+            inventory(service,"playlist","a")
 
     def test_diagnostic_record(self):
         self.assertEqual(diagnostic_record({'market':'us','status':'HOLD_OAUTH_SECRETS_MISSING','access_token':'secret','public_counts':{'viewCount':1}}), {'market':'us','status':'HOLD_OAUTH_SECRETS_MISSING'})
