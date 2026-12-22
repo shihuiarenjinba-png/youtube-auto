@@ -123,6 +123,18 @@ def diagnostic_record(data):
         values = value if isinstance(value,list) else [value]
         if all(isinstance(v,(bool,int)) or (isinstance(v,str) and re.fullmatch(r"[A-Za-z0-9_]{1,100}",v)) for v in values):
             result[key] = value
+    # Only fixed internal recovery codes are persisted, not arbitrary API text.
+    if result.get("status") == "RECONCILE_FAILED":
+        reason = data.get("reason")
+        if isinstance(reason, str) and reason in {
+            "HOLD_VIDEO_ID", "HOLD_VIDEO_IDENTITY", "HOLD_VIDEO_ASSET_IDENTITY",
+            "HOLD_LEDGER_READ", "HOLD_LEDGER_SCHEMA", "HOLD_LEDGER_TRANSITION",
+            "HOLD_LEDGER_WRITE", "HOLD_LEDGER_WRITE_UNCERTAIN", "HOLD_LEDGER_CONFLICT",
+            "Timeout", "ConnectionError", "KeyError", "ValueError", "TypeError"
+        }:
+            result["reason"] = reason
+        else:
+            result["reason"] = "OTHER_RECONCILE_ERROR"
     return result if any(k in result for k in ("status","contact_check","blockers","missing_secret_names","oauth_error")) else {}
 
 
@@ -539,6 +551,12 @@ class Tests(unittest.TestCase):
         self.assertEqual(diagnostic_record({'market':'us','status':'HOLD_OAUTH_SECRETS_MISSING','access_token':'secret','public_counts':{'viewCount':1}}), {'market':'us','status':'HOLD_OAUTH_SECRETS_MISSING'})
         self.assertEqual(diagnostic_record({'status':'unsafe raw error / token'}), {})
         self.assertEqual(diagnostic_record({'blockers':['RELEASE_EVIDENCE']}), {'blockers':['RELEASE_EVIDENCE']})
+
+    def test_reconcile_diagnostic_reason(self):
+        self.assertEqual(diagnostic_record({"status":"RECONCILE_FAILED","reason":"HOLD_VIDEO_IDENTITY"}), {"status":"RECONCILE_FAILED","reason":"HOLD_VIDEO_IDENTITY"})
+        for reason in ("secretToken123", "raw error / token", None, ["HOLD_VIDEO_ID"]):
+            self.assertEqual(diagnostic_record({"status":"RECONCILE_FAILED","reason":reason}), {"status":"RECONCILE_FAILED","reason":"OTHER_RECONCILE_ERROR"})
+        self.assertEqual(diagnostic_record({"status":"READY","reason":"HOLD_VIDEO_ID"}), {"status":"READY"})
 
     def test_selection_outcome(self):
         self.assertEqual(selection_outcome(None, ["HOLD_MEDIA_HASH"], [], [], True), "HOLD_MEDIA_OR_INTAKE")
