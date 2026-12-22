@@ -204,12 +204,16 @@ def api(market,expected):
 
 def inventory(service,playlist,channel):
     result=[]
+    seen_ids=set()
     page=None
     for _ in range(20):
         args=dict(part="contentDetails",playlistId=playlist,maxResults=50)
         if page: args["pageToken"]=page
         data=service.playlistItems().list(**args).execute(num_retries=0)
         ids=[x["contentDetails"]["videoId"] for x in data.get("items",[])]
+        if seen_ids.intersection(ids):
+            hold("INVENTORY_INCOMPLETE")
+        seen_ids.update(ids)
         if ids:
             items=service.videos().list(part="snippet,status",id=",".join(ids)).execute(num_retries=0).get("items",[])
             if len(items)!=len(ids) or len(set(ids))!=len(ids) or {x.get("id") for x in items}!=set(ids) or any(x["snippet"]["channelId"]!=channel for x in items):
@@ -546,6 +550,25 @@ class Tests(unittest.TestCase):
         service.playlistItems.return_value.list.return_value.execute.return_value={"items":[{"contentDetails":{"videoId":"abcdefghijk"}}]}
         with self.assertRaisesRegex(RuntimeError,"HOLD_INVENTORY_INCOMPLETE"):
             inventory(service,"playlist","a")
+
+    def test_inventory_cross_page(self):
+        from unittest.mock import Mock
+        for second in ("abcdefghijk", "zzzzzzzzzzz"):
+            with self.subTest(second=second):
+                service=Mock()
+                first="abcdefghijk"
+                service.playlistItems.return_value.list.return_value.execute.side_effect=[
+                    {"items":[{"contentDetails":{"videoId":first}}],"nextPageToken":"next"},
+                    {"items":[{"contentDetails":{"videoId":second}}]}]
+                service.videos.return_value.list.return_value.execute.side_effect=[
+                    {"items":[{"id":first,"snippet":{"channelId":"a"}}]},
+                    {"items":[{"id":second,"snippet":{"channelId":"a"}}]}]
+                if second==first:
+                    with self.assertRaisesRegex(RuntimeError,"HOLD_INVENTORY_INCOMPLETE"):
+                        inventory(service,"playlist","a")
+                    self.assertEqual(service.videos.return_value.list.call_count,1)
+                else:
+                    self.assertEqual([x["id"] for x in inventory(service,"playlist","a")],[first,second])
 
     def test_diagnostic_record(self):
         self.assertEqual(diagnostic_record({'market':'us','status':'HOLD_OAUTH_SECRETS_MISSING','access_token':'secret','public_counts':{'viewCount':1}}), {'market':'us','status':'HOLD_OAUTH_SECRETS_MISSING'})
