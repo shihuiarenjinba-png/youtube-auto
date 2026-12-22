@@ -349,7 +349,7 @@ def reconcile(service,channel,records,items,write):
         key=r["idempotency_key_sha256"]
         vid=r.get("platform_post_id")
         if not vid:
-            matches=[x["id"] for x in items if marker(key) in x["snippet"].get("description","")]
+            matches=[x["id"] for x in items if marker(key) in x["snippet"].get("description","").splitlines()]
             if len(matches)!=1:
                 emit(status="HOLD_UNCERTAIN_ID",market=r.get("market"),campaign=r.get("campaign_id"));continue
             vid=matches[0]
@@ -514,6 +514,16 @@ class Tests(unittest.TestCase):
             reconcile(service,"a",[row],items,True)
             save.assert_called_once_with("k","a",UNCERTAIN,status="CREATED",platform_post_id="abcdefghijk",post_status="recovered_pending_verification")
         self.assertEqual(policy([row],"a","x","k",now()),"UNRESOLVED_PRIOR_SUBMISSION")
+
+    def test_reconcile_exact_marker(self):
+        from unittest.mock import patch, Mock
+        row={"platform":"youtube","account_id":"a","status":"RESERVED","idempotency_key_sha256":"k"}
+        items=[{"id":"abcdefghijk","snippet":{"description":marker("k")+"suffix"}},
+               {"id":"zzzzzzzzzzz","snippet":{"description":marker("k")}}]
+        with patch(__name__+".identify",return_value={"public_url_verified":False}) as identify_mock, patch(__name__+".emit"), patch(__name__+".update") as save:
+            reconcile(Mock(),"a",[row],items,False)
+            self.assertEqual(identify_mock.call_args.args[2],"zzzzzzzzzzz")
+            save.assert_not_called()
 
     def test_response_video_id_mismatch(self):
         from unittest.mock import Mock
