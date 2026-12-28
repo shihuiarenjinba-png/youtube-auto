@@ -1,5 +1,8 @@
 name: Survey YouTube daily JP-US (guarded)
 on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/survey-youtube-daily.yml', 'scripts/run_survey_youtube_daily.py', 'config/account_namespaces.json']
   push:
     branches: [codex/survey-youtube-daily-20261215, codex/survey-youtube-diagnostics-20261216, codex/survey-ledger-ambiguous-write-20261217, codex/survey-youtube-ci-test-20261228, main]
     paths: ['.github/workflows/survey-youtube-daily.yml', 'scripts/run_survey_youtube_daily.py', 'config/account_namespaces.json']
